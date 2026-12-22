@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "uca-campus": {
+      "command": "uca-campus-mcp",
+      "args": []
+    }
+  }
+}

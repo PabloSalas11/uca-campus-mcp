@@ -1,0 +1,12 @@
+{
+  "name": "uca-campus-mcp",
+  "owner": { "name": "Pablo Salas Ibáñez" },
+  "metadata": { "description": "Plugins del Campus Virtual de la Universidad de Cádiz" },
+  "plugins": [
+    {
+      "name": "uca-campus",
+      "source": "./plugins/uca-campus",
+      "description": "Campus Virtual (Moodle) de la UCA: tareas, notas, asignaturas y materiales."
+    }
+  ]
+}

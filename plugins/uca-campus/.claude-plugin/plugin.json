@@ -1,0 +1,10 @@
+{
+  "name": "uca-campus",
+  "version": "0.1.1",
+  "description": "Campus Virtual (Moodle) de la Universidad de Cádiz: tareas pendientes (también las ocultas), notas, asignaturas y materiales. Usa el comando uca-campus-mcp instalado en el equipo.",
+  "author": { "name": "Pablo Salas Ibáñez" },
+  "homepage": "https://github.com/PabloSalas11/uca-campus-mcp",
+  "repository": "https://github.com/PabloSalas11/uca-campus-mcp",
+  "license": "MIT",
+  "keywords": ["uca", "moodle", "campus-virtual"]
+}
