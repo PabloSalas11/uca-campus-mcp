@@ -121,21 +121,28 @@ async function waitForDashboardPage(
         if (!url.pathname.includes("/cursos/actuales")) {
           await pg.goto(PORTAL_COURSES_URL, { waitUntil: "domcontentloaded", timeout: 60_000 });
         }
-        const link = pg.locator(`a[href^="https://${targetHost}/moodle/"]`).first();
-        if ((await link.count()) === 0) {
+        // Preferir un enlace "Acceder al curso" (course/view.php): hay otros enlaces al Moodle en
+        // menús ocultos de la cabecera que no se pueden pulsar.
+        // El listado lo pinta JavaScript (DataTables): se espera a que aparezca algún enlace.
+        await pg.waitForSelector(`a[href^="https://${targetHost}/moodle/"]`, { state: "attached", timeout: 15_000 }).catch(() => {});
+        const href = (await pg.evaluate(`(() => {
+          const links = [...document.querySelectorAll('a[href^="https://${targetHost}/moodle/"]')];
+          const course = links.find((a) => a.href.includes("/moodle/course/view.php"));
+          return (course || links[0] || {}).href || null;
+        })()`)) as string | null;
+        if (!href) {
           throw new Error(
             `En tu lista de cursos del portal no hay ninguna asignatura en ${targetHost}. ` +
               "Prueba con otro curso académico (`ucacv semester use …`).",
           );
         }
-        const href = await link.getAttribute("href");
-        // Misma pestaña, como un clic normal, para que el Moodle reciba la navegación desde el portal.
-        await link.evaluate((a) => a.removeAttribute("target"));
-        await Promise.all([pg.waitForURL((u) => u.host !== url.host, { timeout: 60_000 }).catch(() => {}), link.click()]);
+        // Se navega como si se pulsara el enlace desde el portal (con el portal como referer), lo
+        // que funciona igual con ventana y sin ella.
+        await pg.goto(href, { referer: pg.url(), waitUntil: "domcontentloaded", timeout: 60_000 });
         onStatus(`Abriendo ${href}…`);
       } catch (err) {
         if (/no hay ninguna asignatura/.test(String((err as Error).message))) throw err;
-        /* se reintenta en la siguiente vuelta */
+        onStatus(`No se pudo abrir el curso (${String((err as Error).message).split("\n")[0]}); se reintenta…`);
       }
     }
     // En segundo plano nadie puede escribir la contraseña: si el SSO muestra su formulario de
