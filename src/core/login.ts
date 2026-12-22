@@ -11,6 +11,7 @@ import {
   DATA_DIR,
   isCampusHost,
   PORTAL_COURSES_URL,
+  PORTAL_LOGIN_URL,
   PORTAL_URL,
   SSO_HOST,
 } from "./config.js";
@@ -181,6 +182,15 @@ async function waitForDashboardPage(
   );
 }
 
+/** Borra las cookies del Moodle indicado (no toca las del SSO ni las del portal). */
+async function clearMoodleCookies(context: BrowserContext, host: string): Promise<void> {
+  try {
+    await context.clearCookies({ domain: host });
+  } catch {
+    /* versión de Playwright sin filtro: se sigue igual */
+  }
+}
+
 /**
  * Extrae el sesskey desde la página cargada. Moodle 4.x inyecta window.M.cfg.sesskey de
  * forma asíncrona vía RequireJS, así que se consultan varias fuentes en orden.
@@ -276,7 +286,11 @@ export async function loginWithPlaywright(opts: LoginOptions = {}): Promise<Sess
 
   try {
     const page = context.pages()[0] ?? (await context.newPage());
-    await page.goto(loginUrl, { waitUntil: "domcontentloaded", timeout: 60_000 });
+    // Empezar por el PORTAL y no por el Moodle, igual que una persona. Un login que arranca en
+    // el Moodle deja allí un estado a medias que hace que el Moodle rebote todas las entradas
+    // siguientes al portal; por eso, además, se borran antes las cookies que hubiera del Moodle.
+    await clearMoodleCookies(context, new URL(loginUrl).host);
+    await page.goto(PORTAL_LOGIN_URL, { waitUntil: "domcontentloaded", timeout: 60_000 });
 
     onStatus(
       headless
