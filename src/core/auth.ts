@@ -42,10 +42,11 @@ async function ensureIdentityKnown(session: Session): Promise<Session> {
  * el SSO es la primera causa de que ucacv "deje de funcionar".
  */
 export async function ensureSession(
-  opts: { mode?: AuthMode; login?: LoginOptions } = {},
+  opts: { mode?: AuthMode; login?: LoginOptions; force?: boolean } = {},
 ): Promise<Session> {
-  const { mode = "interactive", login } = opts;
-  const existing = await loadSession();
+  const { mode = "interactive", login, force = false } = opts;
+  // `force`: la sesión guardada parece vigente por fecha, pero el servidor ya la ha rechazado.
+  const existing = force ? null : await loadSession();
   if (isValid(existing)) return ensureIdentityKnown(existing);
 
   if (mode === "none") throw new SessionExpiredError();
@@ -70,14 +71,15 @@ export async function ensureSession(
  */
 export async function withSession<T>(
   operation: (session: Session) => Promise<T>,
-  opts: { mode?: AuthMode; login?: LoginOptions } = {},
+  opts: { mode?: AuthMode; login?: LoginOptions; force?: boolean } = {},
 ): Promise<T> {
   let session = await ensureSession(opts);
   try {
     return await operation(session);
   } catch (err) {
     if (err instanceof SessionExpiredError) {
-      session = await ensureSession(opts);
+      // El servidor ha rechazado la sesión: hay que renovarla aunque por fecha parezca vigente.
+      session = await ensureSession({ ...opts, force: true });
       return await operation(session);
     }
     throw err;

@@ -23,8 +23,9 @@ Prioriza lo que está SIN ENTREGAR y señala las tareas `hidden: true` y las ven
 ## Flujo recomendado
 
 1. `uca_session_status`. Si no hay sesión, el MCP intenta renovarla en segundo plano. Si no
-   puede, pide al usuario que ejecute `ucacv login` en una terminal: el login es el SSO de la UCA
-   y se hace en una ventana del navegador. Nunca le pidas su contraseña.
+   puede, llama a `uca_login`: abre Chrome en el ordenador del usuario con el inicio de sesión de
+   la UCA y él escribe su usuario y contraseña (o, desde una terminal, `ucacv login`). Nunca le
+   pidas la contraseña en el chat.
 2. Trae las tareas con barrido completo y empieza por lo urgente ("Tienes N entregas pendientes,
    la más próxima vence el…").
 3. Ofrece el siguiente paso: ver el detalle de la tarea (`uca_get_assignment_detail`), el

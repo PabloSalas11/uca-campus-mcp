@@ -1,3 +1,4 @@
+import { SessionExpiredError } from "../core/errors.js";
 import { postAjax } from "../core/moodleClient.js";
 import type { Session } from "../core/session.js";
 import type { Course, Task } from "../core/models.js";
@@ -178,6 +179,7 @@ export async function getAllTasks(
   for (const t of timelineTasks) if (t.cmid != null) timeline.set(t.cmid, t);
 
   const scanErrors: AllTasksResult["scanErrors"] = [];
+  let expiredCount = 0;
 
   // 1) Descubrir assigns por curso (concurrencia acotada).
   const perCourse = await mapLimit(courses, concurrency, async (course) => {
@@ -187,6 +189,7 @@ export async function getAllTasks(
         .filter((m) => m.module === "assign" && m.uservisible)
         .map((m) => assignToTask(m, course, timeline));
     } catch (err) {
+      if (err instanceof SessionExpiredError) expiredCount++;
       scanErrors.push({
         courseId: course.id,
         courseName: course.fullname,
@@ -201,6 +204,12 @@ export async function getAllTasks(
   // 2) Enriquecer con estado de entrega/nota (scraping), concurrencia acotada.
   if (enrich) {
     tasks = await mapLimit(tasks, Math.max(concurrency, 6), (t) => enrichTask(session, t));
+  }
+
+  // Si TODOS los cursos fallaron por sesión caducada, no es un fallo de un curso: se propaga para
+  // que `withSession` renueve la sesión y repita el barrido.
+  if (courses.length > 0 && scanErrors.length === courses.length && expiredCount === courses.length) {
+    throw new SessionExpiredError();
   }
 
   tasks.sort(sortByUrgency);

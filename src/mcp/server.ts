@@ -707,7 +707,7 @@ registerScoped(
   },
   async () =>
     tool(async () => {
-      const s = await ensureSession({ mode: "headless-only" });
+      const s = await ensureSession({ mode: "headless-only", force: true });
       return { ok: true, siteUrl: s.siteUrl, capturedAt: new Date(s.capturedAt).toISOString() };
     }),
 );
@@ -725,7 +725,7 @@ registerScoped(
   },
   async () =>
     tool(async () => {
-      const s = await ensureSession({ mode: "interactive" });
+      const s = await ensureSession({ mode: "interactive", force: true });
       return { ok: true, siteUrl: s.siteUrl, capturedAt: new Date(s.capturedAt).toISOString() };
     }),
 );

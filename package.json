@@ -1,6 +1,6 @@
 {
   "name": "uca-campus-mcp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Servidor MCP + CLI para el Campus Virtual (Moodle) de la Universidad de Cádiz: tareas (también las ocultas), notas, cursos y materiales para tus agentes de IA.",
   "type": "module",
   "bin": {
@@ -44,7 +44,8 @@
     "start:mcp": "node dist/mcp/server.js",
     "prepare": "tsc",
     "prepublishOnly": "npm run build",
-    "build:mcpb": "bash scripts/build-mcpb.sh"
+    "build:mcpb": "bash scripts/build-mcpb.sh",
+    "build:plugin": "npm run build:mcpb && bash scripts/build-plugin.sh"
   },
   "engines": {
     "node": ">=20"
