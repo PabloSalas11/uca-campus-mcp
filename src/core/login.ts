@@ -23,7 +23,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 function isDashboardUrl(rawUrl: string): boolean {
   try {
     const u = new URL(rawUrl);
-    return isCampusHost(u.host) && /\/my\/?(index\.php)?$/.test(u.pathname);
+    return isCampusHost(u.host) && /\/my\/?(index\.php|courses\.php)?$/.test(u.pathname);
   } catch {
     return false;
   }
@@ -65,11 +65,42 @@ async function waitForDashboardPage(
   deadline: number,
   onStatus: (msg: string) => void,
   headless: boolean,
+  dashboardUrl: string,
 ): Promise<Page> {
   let ssoFormSince = 0;
+  // Página que lleva un rato fuera del SSO y fuera del Área personal (p. ej. el portal
+  // campusvirtual.uca.es, o la portada del Moodle): tras el login el SSO no siempre devuelve
+  // a /my/, así que se la reconduce allí. La cookie del SSO ya está puesta, así que entra sola.
+  const strandedSince = new Map<Page, number>();
+  let lastRedirectAt = 0;
   while (Date.now() < deadline) {
     for (const pg of context.pages()) {
       if (isDashboardUrl(pg.url())) return pg;
+    }
+    for (const pg of context.pages()) {
+      let host = "";
+      try {
+        host = new URL(pg.url()).host;
+      } catch {
+        continue;
+      }
+      const stranded = host !== SSO_HOST && (isCampusHost(host) || host.endsWith("uca.es"));
+      if (!stranded) {
+        strandedSince.delete(pg);
+        continue;
+      }
+      const since = strandedSince.get(pg) ?? Date.now();
+      strandedSince.set(pg, since);
+      if (Date.now() - since > 4_000 && Date.now() - lastRedirectAt > 15_000) {
+        lastRedirectAt = Date.now();
+        strandedSince.delete(pg);
+        onStatus(`Sesión iniciada en ${host}; entrando al Área personal de Moodle…`);
+        try {
+          await pg.goto(dashboardUrl, { waitUntil: "domcontentloaded", timeout: 60_000 });
+        } catch {
+          /* se reintenta en la siguiente vuelta */
+        }
+      }
     }
     // En segundo plano nadie puede escribir la contraseña: si el SSO muestra su formulario de
     // usuario/contraseña unos segundos seguidos, la sesión del SSO ha caducado y no tiene
@@ -96,7 +127,18 @@ async function waitForDashboardPage(
     // Aviso periódico de que seguimos esperando (cada ~20s).
     const remaining = Math.round((deadline - Date.now()) / 1000);
     if (remaining > 0 && remaining % 20 === 0) {
-      onStatus(`Esperando a que completes el login… (${remaining}s restantes)`);
+      const where = context
+        .pages()
+        .map((pg) => {
+          try {
+            const u = new URL(pg.url());
+            return u.host + u.pathname;
+          } catch {
+            return pg.url();
+          }
+        })
+        .join(", ");
+      onStatus(`Esperando a que completes el login… (${remaining}s restantes · ahora en: ${where})`);
     }
     await sleep(1000);
   }
@@ -216,7 +258,7 @@ export async function loginWithPlaywright(opts: LoginOptions = {}): Promise<Sess
 
     // Esperar (tolerante) a que CUALQUIER página aterrice de verdad en el dashboard /my.
     // No cerramos ni extraemos nada hasta confirmar la autenticación real.
-    const dashPage = await waitForDashboardPage(context, deadline, onStatus, headless);
+    const dashPage = await waitForDashboardPage(context, deadline, onStatus, headless, loginUrl);
     onStatus("Login detectado. Capturando sesión…");
 
     const dashboardUrl = dashPage.url();

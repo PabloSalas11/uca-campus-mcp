@@ -58,6 +58,10 @@ ucacv setup           # registra el MCP en Claude Desktop / Claude Code
 
 Reinicia Claude Desktop y ya puedes preguntarle por tu Campus.
 
+> **Windows:** si PowerShell dice que "la ejecución de scripts está deshabilitada", ejecuta una
+> vez `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, o usa `npm.cmd` y `ucacv.cmd` en
+> lugar de `npm` y `ucacv`.
+
 ### Configuración manual en Claude Desktop
 
 Si prefieres hacerlo a mano, añade esto a `claude_desktop_config.json`
