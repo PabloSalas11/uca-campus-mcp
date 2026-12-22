@@ -129,12 +129,50 @@ program
 program
   .command("login")
   .description("Inicia sesión con tu usuario de la UCA y guarda la sesión de Moodle.")
-  .action(async () => {
+  .option(
+    "-t, --terminal",
+    "Sin ventana: pide usuario y contraseña aquí (para servidores sin pantalla). La contraseña no se guarda.",
+  )
+  .action(async (opts: { terminal?: boolean }) => {
+    const noDisplay = process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
+    if (opts.terminal || noDisplay) {
+      if (!opts.terminal) log(c.dim("No hay pantalla: el login se hará sin ventana."));
+      const credentials = await askCredentials();
+      const session = await loginWithPlaywright({ headless: true, onStatus: log, credentials });
+      markContextUsed();
+      out(`${mark.ok()} Sesión guardada para ${c.cyan(formatSemesterLabel(currentContext().id))}.`);
+      void session;
+      return;
+    }
     const session = await loginWithPlaywright({ headless: false, onStatus: log });
     markContextUsed();
     out(`${mark.ok()} Sesión guardada para ${c.cyan(formatSemesterLabel(currentContext().id))}.`);
     void session;
   });
+
+/** Pide usuario y contraseña de la UCA por la terminal, sin mostrar la contraseña. */
+async function askCredentials(): Promise<{ username: string; password: string }> {
+  const { createInterface } = await import("node:readline");
+  const ask = (question: string, hidden: boolean) =>
+    new Promise<string>((resolve) => {
+      const rl = createInterface({ input: process.stdin, output: process.stderr, terminal: true });
+      if (hidden) {
+        const write = (rl as unknown as { _writeToOutput: (s: string) => void })._writeToOutput;
+        (rl as unknown as { _writeToOutput: (s: string) => void })._writeToOutput = (str: string) => {
+          if (str.startsWith(question)) write.call(rl, question);
+        };
+      }
+      rl.question(question, (answer) => {
+        rl.close();
+        if (hidden) process.stderr.write("\n");
+        resolve(answer.trim());
+      });
+    });
+  const username = await ask("Usuario de la UCA: ", false);
+  const password = await ask("Contraseña (no se muestra ni se guarda): ", true);
+  if (!username || !password) throw new Error("Hacen falta usuario y contraseña.");
+  return { username, password };
+}
 
 program
   .command("status")

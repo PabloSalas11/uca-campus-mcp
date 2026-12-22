@@ -97,7 +97,12 @@ ucacv courses           # tus asignaturas
 ucacv grades            # notas
 ucacv semester list     # cursos académicos
 ucacv semester use 25-26
+ucacv login --terminal  # en un servidor sin pantalla: pide usuario y contraseña aquí
 ```
+
+En un equipo sin pantalla (por ejemplo, un servidor por SSH), `ucacv login` detecta que no hay
+ventana posible y pide el usuario y la contraseña en la terminal. Se usan sólo para ese inicio de
+sesión: no se guardan en ningún sitio.
 
 ## Empaquetar la extensión
 

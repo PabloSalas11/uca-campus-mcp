@@ -69,8 +69,10 @@ async function waitForDashboardPage(
   onStatus: (msg: string) => void,
   headless: boolean,
   dashboardUrl: string,
+  credentials?: { username: string; password: string },
 ): Promise<Page> {
   let ssoFormSince = 0;
+  let credentialsSentAt = 0;
   // Página que lleva un rato fuera del SSO y fuera del Área personal (p. ej. el portal
   // campusvirtual.uca.es, o la portada del Moodle): tras el login el SSO no siempre devuelve
   // a /my/, así que se la reconduce allí. La cookie del SSO ya está puesta, así que entra sola.
@@ -149,9 +151,25 @@ async function waitForDashboardPage(
           }
         }),
       );
-      if (onSsoForm.some(Boolean)) {
+      const formIndex = onSsoForm.indexOf(true);
+      if (formIndex >= 0 && credentials && !credentialsSentAt) {
+        // Rellena el formulario del SSO una sola vez con lo que el usuario escribió en la terminal.
+        const pg = context.pages()[formIndex];
+        const pwd = pg.locator('input[type="password"]').first();
+        const user = pg
+          .locator('form:has(input[type="password"]) input:not([type="password"]):not([type="hidden"]):not([type="checkbox"]):not([type="submit"])')
+          .first();
+        await user.fill(credentials.username);
+        await pwd.fill(credentials.password);
+        await pwd.press("Enter");
+        credentialsSentAt = Date.now();
+        onStatus("Credenciales enviadas al SSO de la UCA…");
+      } else if (formIndex >= 0) {
         ssoFormSince ||= Date.now();
-        if (Date.now() - ssoFormSince > 8_000) {
+        if (credentialsSentAt && Date.now() - credentialsSentAt > 10_000) {
+          throw new Error("El SSO de la UCA ha rechazado el usuario o la contraseña.");
+        }
+        if (!credentials && Date.now() - ssoFormSince > 8_000) {
           throw new Error("La sesión del SSO de la UCA ha caducado: hace falta iniciar sesión de nuevo.");
         }
       } else {
@@ -263,6 +281,11 @@ export interface LoginOptions {
   onStatus?: (msg: string) => void;
   /** Semestre al que entrar. Por defecto, el del contexto en curso. */
   ctx?: SemesterContext;
+  /**
+   * Usuario y contraseña de la UCA para rellenar el formulario del SSO en modo headless (equipos
+   * sin pantalla, como un servidor). Sólo se usan en memoria durante este login: no se guardan.
+   */
+  credentials?: { username: string; password: string };
 }
 
 /**
@@ -305,7 +328,7 @@ export async function loginWithPlaywright(opts: LoginOptions = {}): Promise<Sess
 
     // Esperar (tolerante) a que CUALQUIER página aterrice de verdad en el dashboard /my.
     // No cerramos ni extraemos nada hasta confirmar la autenticación real.
-    const dashPage = await waitForDashboardPage(context, deadline, onStatus, headless, loginUrl);
+    const dashPage = await waitForDashboardPage(context, deadline, onStatus, headless, loginUrl, opts.credentials);
     onStatus("Login detectado. Capturando sesión…");
 
     const dashboardUrl = dashPage.url();
