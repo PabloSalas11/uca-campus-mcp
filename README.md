@@ -118,6 +118,25 @@ systemctl --user enable --now ucacv-keepalive.timer
 sudo loginctl enable-linger "$USER"   # que funcione aunque no tengas sesión SSH abierta
 ```
 
+### Como conector remoto (claude.ai web y móvil)
+
+Con `UCA_HTTP_PORT` y `UCA_HTTP_TOKEN`, `uca-campus-mcp` sirve el MCP por HTTP en
+`127.0.0.1:<puerto>/mcp/<token>`, listo para publicarlo con Tailscale Funnel y añadirlo en claude.ai
+como conector personalizado.
+
+```bash
+mkdir -p ~/.config/uca-campus
+printf 'UCA_HTTP_PORT=8799\nUCA_HTTP_TOKEN=%s\n' "$(openssl rand -hex 32)" > ~/.config/uca-campus/http.env
+chmod 600 ~/.config/uca-campus/http.env
+cp deploy/systemd/uca-campus-http.service ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now uca-campus-http
+sudo tailscale funnel --bg 8799
+```
+
+La URL del conector es `https://<tu-equipo>.<tu-tailnet>.ts.net/mcp/<token>`. **Quien tenga esa URL
+puede leer tu Campus Virtual: trátala como una contraseña** y, si se filtra, genera otro token y
+reinicia el servicio.
+
 ## Empaquetar la extensión
 
 ```bash

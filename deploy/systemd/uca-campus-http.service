@@ -1,0 +1,16 @@
+[Unit]
+Description=uca-campus-mcp en modo HTTP (conector remoto)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Define UCA_HTTP_PORT y UCA_HTTP_TOKEN (chmod 600). Ver README.
+EnvironmentFile=%h/.config/uca-campus/http.env
+Environment=UCA_BROWSER_CHANNEL=chromium
+ExecStart=/usr/bin/env uca-campus-mcp
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

@@ -65,6 +65,11 @@ import {
  */
 const MCP_MODE: AuthMode = "headless-only";
 
+/**
+ * Construye una instancia del servidor con todas las herramientas registradas. En modo stdio se
+ * crea una sola; en modo HTTP, una por sesión de cliente (un McpServer sólo atiende un transporte).
+ */
+function buildServer(): McpServer {
 const server = new McpServer({ name: "uca-campus-mcp", version: APP_VERSION });
 
 /**
@@ -796,6 +801,9 @@ registerScoped(
     tool(() => withSession((s) => removeDashboardBlock(s, block), { mode: MCP_MODE })),
 );
 
+return server;
+}
+
 /**
  * Contexto por defecto del proceso. Se resuelve UNA vez al arrancar. Cada herramienta puede
  * apuntar a otro curso académico con su parámetro `semester`; esto sólo fija el que se usa cuando
@@ -804,11 +812,15 @@ registerScoped(
 const bootCtx = resolveContext();
 setDefaultContext(bootCtx);
 process.stderr.write(
-  `uca-campus-mcp · curso ${bootCtx.id} (${bootCtx.source}) · ${bootCtx.siteUrl}
-`,
+  `uca-campus-mcp · curso ${bootCtx.id} (${bootCtx.source}) · ${bootCtx.siteUrl}\n`,
 );
 
-process.stdin.once("end", () => process.exit(0));
-
-const transport = new StdioServerTransport();
-await server.connect(transport);
+const httpPort = Number(process.env.UCA_HTTP_PORT || 0);
+if (httpPort) {
+  const { startHttpServer } = await import("./http.js");
+  await startHttpServer(buildServer, httpPort);
+} else {
+  process.stdin.once("end", () => process.exit(0));
+  const transport = new StdioServerTransport();
+  await buildServer().connect(transport);
+}
