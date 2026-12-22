@@ -104,6 +104,20 @@ En un equipo sin pantalla (por ejemplo, un servidor por SSH), `ucacv login` dete
 ventana posible y pide el usuario y la contraseña en la terminal. Se usan sólo para ese inicio de
 sesión: no se guardan en ningún sitio.
 
+## En un servidor (siempre encendido)
+
+Para tener la sesión siempre lista, `ucacv keepalive` hace una petición ligera al Moodle y, si la
+sesión caducó, la renueva en segundo plano mientras el SSO de la UCA siga activo. En
+`deploy/systemd/` hay un temporizador de systemd que lo ejecuta cada 10 minutos:
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp deploy/systemd/ucacv-keepalive.* ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now ucacv-keepalive.timer
+sudo loginctl enable-linger "$USER"   # que funcione aunque no tengas sesión SSH abierta
+```
+
 ## Empaquetar la extensión
 
 ```bash

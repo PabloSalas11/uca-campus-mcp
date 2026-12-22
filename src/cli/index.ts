@@ -150,6 +150,18 @@ program
     void session;
   });
 
+program
+  .command("keepalive")
+  .description(
+    "Mantiene viva la sesión: una petición ligera al Moodle y, si caducó, la renueva en segundo plano " +
+      "con el SSO. Pensado para ejecutarse cada pocos minutos (systemd timer o cron).",
+  )
+  .action(async () => {
+    const { postAjax } = await import("../core/moodleClient.js");
+    await withSession((s) => postAjax(s, "core_session_touch", {}), { mode: "headless-only" });
+    out(`${mark.ok()} Sesión viva (${formatSemesterLabel(currentContext().id)}) · ${new Date().toLocaleString("es-ES")}`);
+  });
+
 /** Pide usuario y contraseña de la UCA por la terminal, sin mostrar la contraseña. */
 async function askCredentials(): Promise<{ username: string; password: string }> {
   const { createInterface } = await import("node:readline");

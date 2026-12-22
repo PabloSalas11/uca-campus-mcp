@@ -1,0 +1,9 @@
+[Unit]
+Description=Mantener viva la sesión del Campus Virtual UCA
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env ucacv keepalive
+Environment=UCA_BROWSER_CHANNEL=chromium
