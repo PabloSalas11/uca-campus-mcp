@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "uca-campus": {
+      "command": "node",
+      "args": [
+        "dist/mcp/server.js"
+      ]
+    }
+  }
+}

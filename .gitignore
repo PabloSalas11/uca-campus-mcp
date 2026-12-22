@@ -1,0 +1,11 @@
+node_modules/
+dist/
+*.log
+.env
+# Datos de sesión / perfil de navegador (NUNCA versionar — contienen la sesión de Moodle)
+.uca-campus/
+# Skills materializadas por `npx skills` (se regeneran desde skills-lock.json)
+.agents/
+.vscode/
+scripts/
+.log*

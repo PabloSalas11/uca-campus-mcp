@@ -1,0 +1,66 @@
+{
+  "name": "uca-campus-mcp",
+  "version": "0.1.0",
+  "description": "Servidor MCP + CLI para el Campus Virtual (Moodle) de la Universidad de Cádiz: tareas (también las ocultas), notas, cursos y materiales para tus agentes de IA.",
+  "type": "module",
+  "bin": {
+    "ucacv": "dist/cli/index.js",
+    "uca-campus-mcp": "dist/mcp/server.js"
+  },
+  "main": "dist/mcp/server.js",
+  "files": [
+    "dist",
+    "skills",
+    "README.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/PabloSalas11/uca-campus-mcp.git"
+  },
+  "homepage": "https://github.com/PabloSalas11/uca-campus-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/PabloSalas11/uca-campus-mcp/issues"
+  },
+  "author": "Pablo Salas Ibáñez (basado en DUTIC-MCP de JOSETRA44)",
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "moodle",
+    "uca",
+    "universidad-de-cadiz",
+    "campus-virtual",
+    "cli",
+    "tareas",
+    "claude"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "test": "tsx --test \"src/**/*.test.ts\"",
+    "setup": "node dist/cli/index.js setup",
+    "dev:cli": "tsx src/cli/index.ts",
+    "dev:mcp": "tsx src/mcp/server.ts",
+    "start:mcp": "node dist/mcp/server.js",
+    "prepare": "tsc",
+    "prepublishOnly": "npm run build"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "cheerio": "^1.0.0",
+    "commander": "^12.1.0",
+    "playwright": "^1.48.0",
+    "undici": "^6.21.0",
+    "unpdf": "^1.6.2",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  },
+  "private": true
+}

@@ -1,0 +1,295 @@
+import { mkdir } from "node:fs/promises";
+import {
+  chromium,
+  type BrowserContext,
+  type Cookie,
+  type Page,
+} from "playwright";
+import {
+  BROWSER_PROFILE_DIR,
+  CHROME_USER_AGENT,
+  DATA_DIR,
+  isCampusHost,
+  SSO_HOST,
+} from "./config.js";
+import { contextFor, currentContext, type SemesterContext } from "./context.js";
+import { upsertSemester } from "./registry.js";
+import { semesterFromUrl } from "./semester.js";
+import { deriveSiteUrl, saveSession, type Session } from "./session.js";
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** true si la URL (string) apunta al Área personal (/moodle/my/) de un Moodle del Campus. */
+function isDashboardUrl(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl);
+    return isCampusHost(u.host) && /\/my\/?(index\.php)?$/.test(u.pathname);
+  } catch {
+    return false;
+  }
+}
+
+/** Normaliza un dominio de cookie (quita el punto inicial de dominios tipo ".host"). */
+function cookieDomainMatchesHost(domain: string, host: string): boolean {
+  return domain.replace(/^\./, "") === host;
+}
+
+/**
+ * Elige la cookie MoodleSession correcta del host del Moodle. Si hubiera varias (p. ej. una de
+ * invitado y otra autenticada con path distinto), se prefiere la de path más específico que sea
+ * prefijo de la ruta del Área personal.
+ */
+function pickMoodleCookie(cookies: Cookie[], dashboardPath: string, host: string): Cookie | undefined {
+  const candidates = cookies.filter(
+    (c) =>
+      c.name === "MoodleSession" &&
+      cookieDomainMatchesHost(c.domain, host) &&
+      c.value.length > 0 &&
+      dashboardPath.startsWith((c.path || "/").replace(/\/$/, "") || "/"),
+  );
+  candidates.sort((a, b) => (b.path?.length ?? 0) - (a.path?.length ?? 0));
+  if (candidates.length > 0) return candidates[0];
+  // Fallback: cualquier MoodleSession del host, por si el path no encaja.
+  return cookies.find(
+    (c) => c.name === "MoodleSession" && cookieDomainMatchesHost(c.domain, host) && c.value.length > 0,
+  );
+}
+
+/**
+ * Sondea todas las páginas del contexto (principal y ventanas emergentes del SSO) hasta que alguna
+ * aterriza de verdad en el dashboard /my — señal inequívoca de autenticación completada.
+ * Tolerante a redirecciones intermedias, popups y a que el usuario tarde en elegir su correo.
+ */
+async function waitForDashboardPage(
+  context: BrowserContext,
+  deadline: number,
+  onStatus: (msg: string) => void,
+  headless: boolean,
+): Promise<Page> {
+  let ssoFormSince = 0;
+  while (Date.now() < deadline) {
+    for (const pg of context.pages()) {
+      if (isDashboardUrl(pg.url())) return pg;
+    }
+    // En segundo plano nadie puede escribir la contraseña: si el SSO muestra su formulario de
+    // usuario/contraseña unos segundos seguidos, la sesión del SSO ha caducado y no tiene
+    // sentido agotar el tiempo de espera.
+    if (headless) {
+      const onSsoForm = await Promise.all(
+        context.pages().map(async (pg) => {
+          try {
+            return new URL(pg.url()).host === SSO_HOST && (await pg.locator('input[type="password"]').count()) > 0;
+          } catch {
+            return false;
+          }
+        }),
+      );
+      if (onSsoForm.some(Boolean)) {
+        ssoFormSince ||= Date.now();
+        if (Date.now() - ssoFormSince > 8_000) {
+          throw new Error("La sesión del SSO de la UCA ha caducado: hace falta iniciar sesión de nuevo.");
+        }
+      } else {
+        ssoFormSince = 0;
+      }
+    }
+    // Aviso periódico de que seguimos esperando (cada ~20s).
+    const remaining = Math.round((deadline - Date.now()) / 1000);
+    if (remaining > 0 && remaining % 20 === 0) {
+      onStatus(`Esperando a que completes el login… (${remaining}s restantes)`);
+    }
+    await sleep(1000);
+  }
+  throw new Error(
+    "Tiempo agotado esperando el Área personal de Moodle. ¿Completaste el login con tu usuario de la UCA? " +
+      "Vuelve a ejecutar `ucacv login` y termina el inicio de sesión en la ventana.",
+  );
+}
+
+/**
+ * Extrae el sesskey desde la página cargada. Moodle 4.x inyecta window.M.cfg.sesskey de
+ * forma asíncrona vía RequireJS, así que se consultan varias fuentes en orden.
+ */
+const SESSKEY_SNIPPET = `(() => {
+  try { if (window.M && window.M.cfg && window.M.cfg.sesskey) return window.M.cfg.sesskey; } catch (_) {}
+  const el = document.querySelector('input[name="sesskey"]');
+  if (el && el.value) return el.value;
+  const a = document.querySelector('a[href*="logout.php?sesskey="]');
+  if (a) { const p = a.href.split('sesskey='); if (p.length > 1) return p[1].split('&')[0]; }
+  const node = document.querySelector('[data-sesskey]');
+  if (node) return node.getAttribute('data-sesskey');
+  return '';
+})()`;
+
+/**
+ * Lanza el contexto persistente. Por defecto usa el Google Chrome instalado del sistema
+ * (channel 'chrome'), evitando descargar el Chromium de Playwright (~184 MB). Si Chrome no
+ * está disponible, cae al Chromium empaquetado. Se puede forzar con UCA_BROWSER_CHANNEL
+ * ('chrome' | 'msedge' | 'chromium').
+ */
+async function launchContext(headless: boolean): Promise<BrowserContext> {
+  const common = {
+    headless,
+    userAgent: CHROME_USER_AGENT,
+    ignoreHTTPSErrors: false,
+    viewport: { width: 1280, height: 800 },
+  } as const;
+
+  const preferred = process.env.UCA_BROWSER_CHANNEL?.trim();
+  const channels = preferred
+    ? [preferred === "chromium" ? undefined : preferred]
+    : ["chrome", "msedge", undefined];
+
+  let lastErr: unknown;
+  for (const channel of channels) {
+    try {
+      return await chromium.launchPersistentContext(BROWSER_PROFILE_DIR, {
+        ...common,
+        ...(channel ? { channel } : {}),
+      });
+    } catch (err) {
+      lastErr = err;
+      const msg = String((err as Error)?.message ?? "");
+      // Perfil bloqueado: otra instancia de ucacv o un Chrome con este perfil ya está abierto.
+      if (/existing browser session|ProcessSingleton|SingletonLock|已经|has been closed/i.test(msg)) {
+        throw new Error(
+          `El perfil del navegador (${BROWSER_PROFILE_DIR}) ya está en uso. ` +
+            `Cierra otras ventanas/instancias de ucacv y reintenta.`,
+        );
+      }
+    }
+  }
+  throw new Error(
+    `No se pudo lanzar un navegador (Chrome/Edge/Chromium). ` +
+      `Instala Google Chrome o ejecuta \`npx playwright install chromium\`. Detalle: ${String((lastErr as Error)?.message ?? lastErr)}`,
+  );
+}
+
+export interface LoginOptions {
+  /**
+   * Si es true, corre headless (sólo sirve cuando la sesión del SSO de la UCA ya está viva en
+   * el perfil persistente y no requiere interacción). Si false, muestra el navegador para
+   * que el usuario complete el login de la UCA la primera vez.
+   */
+  headless?: boolean;
+  /** Timeout total para completar el login, en ms. */
+  timeoutMs?: number;
+  /** Callback opcional para reportar progreso (a stderr en CLI, a log en MCP). */
+  onStatus?: (msg: string) => void;
+  /** Semestre al que entrar. Por defecto, el del contexto en curso. */
+  ctx?: SemesterContext;
+}
+
+/**
+ * Lanza un navegador con perfil persistente, deja que el usuario/SSO complete el login de
+ * SSO de la UCA, y captura la cookie MoodleSession + el sesskey al llegar al dashboard /my.
+ *
+ * El perfil persistente en BROWSER_PROFILE_DIR mantiene viva la sesión del SSO de la UCA entre
+ * ejecuciones, de modo que las renovaciones futuras normalmente no requieren volver a
+ * escribir credenciales.
+ */
+export async function loginWithPlaywright(opts: LoginOptions = {}): Promise<Session> {
+  const { headless = false, timeoutMs = 300_000, onStatus = () => {} } = opts;
+  await mkdir(DATA_DIR, { recursive: true });
+
+  const requested = opts.ctx ?? currentContext();
+  const loginUrl = requested.loginUrl;
+  onStatus(`Abriendo navegador → ${loginUrl} (curso ${requested.id})`);
+
+  const context = await launchContext(headless);
+  const deadline = Date.now() + timeoutMs;
+
+  try {
+    const page = context.pages()[0] ?? (await context.newPage());
+    await page.goto(loginUrl, { waitUntil: "domcontentloaded", timeout: 60_000 });
+
+    onStatus(
+      headless
+        ? "Renovando sesión en segundo plano…"
+        : "En la ventana: entra con tu usuario y contraseña de la UCA si te los pide. " +
+            "No cierres la ventana; se cerrará sola al terminar.",
+    );
+
+    // Entrar a /my/ sin sesión redirige solo al SSO de la UCA. Si el SSO sigue vivo en el
+    // perfil persistente, vuelve solo al Moodle; si no, el usuario escribe sus credenciales
+    // en la ventana (nunca pasan por este programa).
+
+    // Esperar (tolerante) a que CUALQUIER página aterrice de verdad en el dashboard /my.
+    // No cerramos ni extraemos nada hasta confirmar la autenticación real.
+    const dashPage = await waitForDashboardPage(context, deadline, onStatus, headless);
+    onStatus("Login detectado. Capturando sesión…");
+
+    const dashboardUrl = dashPage.url();
+    const dashboardPath = new URL(dashboardUrl).pathname;
+    const siteUrl = deriveSiteUrl(dashboardUrl, new URL(dashboardUrl).origin);
+
+    // Asegurar que la página del dashboard está estable para leer el sesskey.
+    try {
+      await dashPage.waitForLoadState("domcontentloaded", { timeout: 15_000 });
+    } catch {
+      /* ya cargada o navegando; los reintentos de abajo lo cubren */
+    }
+
+    // Extraer sesskey con reintentos (RequireJS lo inyecta async).
+    let sesskey = "";
+    for (const delay of [0, 800, 1600, 2500, 4000, 6000]) {
+      if (delay) await sleep(delay);
+      try {
+        sesskey = String((await dashPage.evaluate(SESSKEY_SNIPPET)) ?? "").trim();
+      } catch {
+        sesskey = "";
+      }
+      if (sesskey) break;
+    }
+    if (!sesskey) {
+      throw new Error("No se pudo extraer el sesskey del dashboard de Moodle.");
+    }
+
+    // Cookie MoodleSession: leer TODAS las cookies del contexto y elegir la autenticada
+    // (path "/{semestre}/"), evitando el filtro por path que dejaba fuera la cookie correcta.
+    const allCookies = await context.cookies();
+    const moodleCookie = pickMoodleCookie(allCookies, dashboardPath, new URL(dashboardUrl).host);
+    if (!moodleCookie?.value) {
+      throw new Error("No se encontró la cookie MoodleSession tras el login.");
+    }
+
+    const session: Session = {
+      moodleSession: moodleCookie.value,
+      sesskey,
+      siteUrl,
+      capturedAt: Date.now(),
+      ref: crypto.randomUUID(),
+    };
+    // El semestre REAL es el que dice la URL del dashboard, no el que se pidió: si el aula
+    // redirige a otro período (típico al arrancar un ciclo nuevo, cuando el anterior ya no
+    // admite login), la sesión se guarda donde de verdad corresponde en vez de quedar archivada
+    // bajo una etiqueta falsa que luego devolvería datos del semestre equivocado.
+    const landedId = semesterFromUrl(siteUrl);
+    const target = landedId && landedId !== requested.id ? contextFor(landedId, "session") : requested;
+    if (target.id !== requested.id) {
+      onStatus(`El aula redirigió a ${target.id}; la sesión se guarda en ese semestre.`);
+    }
+    await saveSession(session, target);
+    // Un login exitoso es la prueba MÁS fuerte de que ese período existe: se registra como
+    // verificado (sin gastar el sondeo de red del descubrimiento) y se marca como usado, para
+    // que aparezca en `ucacv semester list` aunque nadie lo diera de alta a mano.
+    try {
+      upsertSemester(target.id, { verified: true, lastUsedAt: Date.now() });
+    } catch {
+      /* el registro es conveniencia: nunca debe tumbar un login que ya funcionó */
+    }
+    onStatus(`Sesión capturada para ${siteUrl}`);
+    return session;
+  } finally {
+    await context.close();
+  }
+}
+
+/** Comprueba si el host de trabajo es el esperado (defensa mínima). */
+export function isExpectedHost(siteUrl: string): boolean {
+  try {
+    return isCampusHost(new URL(siteUrl).host);
+  } catch {
+    return false;
+  }
+}

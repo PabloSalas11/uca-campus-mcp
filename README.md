@@ -1,0 +1,111 @@
+# uca-campus-mcp
+
+Conecta tu **Campus Virtual de la Universidad de Cádiz** (Moodle) con agentes de IA como Claude.
+Pregúntale "¿qué tengo que entregar esta semana?", "¿me han puesto ya la nota de la práctica 3?"
+o "descárgame los apuntes nuevos de Sistemas Distribuidos" y lo consulta directamente en tu
+Campus.
+
+Incluye dos cosas:
+
+- **Un servidor MCP** (`uca-campus-mcp`) para Claude Desktop, Claude Code u otros agentes.
+- **Un CLI** (`ucacv`) para usarlo desde la terminal.
+
+> Proyecto no oficial, sin relación con la Universidad de Cádiz. Usa tu propia cuenta y sólo
+> accede a lo que tú ya puedes ver en el Campus.
+
+## Qué puede hacer
+
+| Herramienta | Para qué |
+|---|---|
+| `uca_list_tasks` | Tareas pendientes, **también las ocultas** que no salen en la línea de tiempo |
+| `uca_list_courses` | Tus asignaturas |
+| `uca_get_course_contents` / `uca_get_course_tasks` | Temas, actividades y tareas de una asignatura |
+| `uca_get_assignment_detail` | Enunciado, fechas y estado de entrega de una tarea |
+| `uca_get_grades` | Calificaciones |
+| `uca_list_course_materials` / `uca_download_file` / `uca_read_resource` | Materiales: listarlos, descargarlos o leerlos como texto |
+| `uca_study_course` / `uca_pull_course_files` | Preparar o descargar todo el material de una asignatura |
+| `uca_pdf_to_markdown` | Pasar un PDF a Markdown |
+| `uca_check_changes` | Novedades desde la última vez (tareas o notas nuevas) |
+| `uca_list_participants` / `uca_get_course_teachers` | Participantes y profesorado de una asignatura |
+| `uca_semester_*` | Cambiar de curso académico (cada curso es un Moodle distinto) |
+
+## Cómo funciona
+
+El Campus Virtual de la UCA tiene un Moodle por curso académico:
+`https://av03-25-26.uca.es/moodle`, `https://av03-26-27.uca.es/moodle`…
+
+1. `ucacv login` abre una ventana del navegador con el **inicio de sesión de la UCA** (SSO). Tú
+   escribes tu usuario y contraseña ahí: **el programa nunca los ve ni los guarda**.
+2. Al volver al Moodle, guarda la cookie de sesión en tu equipo (`~/.uca-campus/`).
+3. A partir de ahí hace las mismas peticiones que hace la web del Campus cuando la usas en el
+   navegador. Si la sesión caduca, la renueva sola en segundo plano mientras el SSO siga activo.
+
+No usa ningún servidor intermedio: todo se queda entre tu ordenador y el Campus.
+
+## Instalación
+
+Necesitas [Node.js](https://nodejs.org) 20 o superior y Google Chrome (o Edge).
+
+```bash
+git clone https://github.com/PabloSalas11/uca-campus-mcp.git
+cd uca-campus-mcp
+npm install
+npm run build
+npm link              # deja disponible el comando `ucacv`
+ucacv login           # inicia sesión con tu usuario de la UCA
+ucacv setup           # registra el MCP en Claude Desktop / Claude Code
+```
+
+Reinicia Claude Desktop y ya puedes preguntarle por tu Campus.
+
+### Configuración manual en Claude Desktop
+
+Si prefieres hacerlo a mano, añade esto a `claude_desktop_config.json`
+(en Windows: `%APPDATA%\Claude\claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "uca-campus": {
+      "command": "node",
+      "args": ["C:\\ruta\\a\\uca-campus-mcp\\dist\\mcp\\server.js"]
+    }
+  }
+}
+```
+
+## Uso desde la terminal
+
+```bash
+ucacv status            # estado de la sesión
+ucacv tasks --all       # tareas pendientes, incluidas las ocultas
+ucacv courses           # tus asignaturas
+ucacv grades            # notas
+ucacv semester list     # cursos académicos
+ucacv semester use 25-26
+```
+
+## Variables de entorno
+
+| Variable | Para qué | Por defecto |
+|---|---|---|
+| `UCA_SEMESTER` | Fijar el curso académico (`26-27`) | el activo o el de la fecha |
+| `UCA_MOODLE_PREFIX` | Prefijo del Moodle de tu centro (mira la URL de "Acceder al curso") | `av03` |
+| `UCA_DATA_DIR` | Dónde guardar la sesión | `~/.uca-campus` |
+| `UCA_BROWSER_CHANNEL` | Navegador para el login: `chrome`, `msedge` o `chromium` | `chrome` |
+
+## Privacidad y seguridad
+
+- Tu contraseña sólo la escribes en la página oficial del SSO de la UCA.
+- La sesión se guarda en `~/.uca-campus/`. **No la compartas ni la subas a ningún sitio.**
+- Sin telemetría: el programa no envía datos a ningún servidor que no sea el Campus Virtual.
+- Las peticiones sólo pueden ir a los Moodle del Campus (`*.uca.es`), nunca a otra web.
+
+## Créditos
+
+Basado en [DUTIC-MCP](https://github.com/JOSETRA44/dutic-mcp) de **JOSETRA44**, creado para el
+aula virtual de la UNSA (Perú). Esta versión lo adapta al Campus Virtual de la UCA: login por el
+SSO de la UCA, un Moodle por curso académico, y sin telemetría ni las partes propias de la UNSA
+(SISACAD, biblioteca, encuestas).
+
+Licencia MIT.
