@@ -43,7 +43,8 @@
     "dev:mcp": "tsx src/mcp/server.ts",
     "start:mcp": "node dist/mcp/server.js",
     "prepare": "tsc",
-    "prepublishOnly": "npm run build"
+    "prepublishOnly": "npm run build",
+    "build:mcpb": "bash scripts/build-mcpb.sh"
   },
   "engines": {
     "node": ">=20"

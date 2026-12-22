@@ -161,7 +161,7 @@ async function tool<T>(fn: () => Promise<T>) {
         content: [
           {
             type: "text" as const,
-            text: "Sesión de Campus Virtual caducada y no se pudo renovar automáticamente. Ejecuta `ucacv login` en una terminal para volver a entrar con tu usuario de la UCA.",
+            text: "Sesión de Campus Virtual caducada y no se pudo renovar automáticamente. Usa la herramienta uca_login (o `ucacv login` en una terminal) para volver a entrar con tu usuario de la UCA.",
           },
         ],
       };
@@ -702,12 +702,30 @@ registerScoped(
     title: "Renovar sesión del Campus Virtual",
     description:
       "Intenta renovar la sesión sin interacción (si el SSO de la UCA sigue vivo). Si falla, " +
-      "hay que ejecutar `ucacv login` en una terminal.",
+      "usa uca_login (o `ucacv login` en una terminal).",
     inputSchema: {},
   },
   async () =>
     tool(async () => {
       const s = await ensureSession({ mode: "headless-only" });
+      return { ok: true, siteUrl: s.siteUrl, capturedAt: new Date(s.capturedAt).toISOString() };
+    }),
+);
+
+registerScoped(
+  "uca_login",
+  {
+    title: "Iniciar sesión en el Campus Virtual",
+    description:
+      "Abre una ventana de Chrome en el ordenador del usuario con el inicio de sesión de la UCA " +
+      "para que ÉL escriba su usuario y contraseña (nunca se los pidas tú). Úsala cuando " +
+      "uca_session_status diga que no hay sesión y uca_refresh_session no pueda renovarla. " +
+      "Espera hasta 5 minutos a que el usuario termine.",
+    inputSchema: {},
+  },
+  async () =>
+    tool(async () => {
+      const s = await ensureSession({ mode: "interactive" });
       return { ok: true, siteUrl: s.siteUrl, capturedAt: new Date(s.capturedAt).toISOString() };
     }),
 );

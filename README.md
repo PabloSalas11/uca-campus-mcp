@@ -28,6 +28,7 @@ Incluye dos cosas:
 | `uca_check_changes` | Novedades desde la última vez (tareas o notas nuevas) |
 | `uca_list_participants` / `uca_get_course_teachers` | Participantes y profesorado de una asignatura |
 | `uca_semester_*` | Cambiar de curso académico (cada curso es un Moodle distinto) |
+| `uca_login` | Abrir el inicio de sesión de la UCA en Chrome (tú escribes la contraseña) |
 
 ## Cómo funciona
 
@@ -42,7 +43,16 @@ El Campus Virtual de la UCA tiene un Moodle por curso académico:
 
 No usa ningún servidor intermedio: todo se queda entre tu ordenador y el Campus.
 
-## Instalación
+## Instalación rápida (Claude Desktop)
+
+1. Descarga `uca-campus-mcp.mcpb` de la [última versión](https://github.com/PabloSalas11/uca-campus-mcp/releases/latest).
+2. Ábrelo con doble clic (o arrástralo a Claude Desktop) y pulsa **Instalar**.
+3. Pídele a Claude: *"inicia sesión en el Campus Virtual"*. Se abrirá Chrome con el login de la UCA;
+   entra con tu usuario y listo.
+
+Necesitas tener Google Chrome (o Edge) instalado.
+
+## Instalación desde el código (CLI + MCP)
 
 Necesitas [Node.js](https://nodejs.org) 20 o superior y Google Chrome (o Edge).
 
@@ -53,7 +63,7 @@ npm install
 npm run build
 npm link              # deja disponible el comando `ucacv`
 ucacv login           # inicia sesión con tu usuario de la UCA
-ucacv setup           # registra el MCP en Claude Desktop / Claude Code
+ucacv setup           # registra el MCP en Claude Code (y en Claude Desktop, si lo encuentra)
 ```
 
 Reinicia Claude Desktop y ya puedes preguntarle por tu Campus.
@@ -87,6 +97,12 @@ ucacv courses           # tus asignaturas
 ucacv grades            # notas
 ucacv semester list     # cursos académicos
 ucacv semester use 25-26
+```
+
+## Empaquetar la extensión
+
+```bash
+npm run build:mcpb    # deja release/uca-campus-mcp.mcpb
 ```
 
 ## Variables de entorno

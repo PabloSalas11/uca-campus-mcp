@@ -1,0 +1,40 @@
+{
+  "$schema": "https://raw.githubusercontent.com/anthropics/mcpb/main/schemas/mcpb-manifest-v0.4.schema.json",
+  "manifest_version": "0.4",
+  "name": "uca-campus-mcp",
+  "display_name": "Campus Virtual UCA",
+  "version": "0.1.0",
+  "description": "Conecta tu Campus Virtual (Moodle) de la Universidad de Cádiz: tareas pendientes (también las ocultas), notas, asignaturas y materiales.",
+  "long_description": "Proyecto no oficial. Inicia sesión con tu usuario de la UCA en una ventana de Chrome (el programa nunca ve tu contraseña) y deja que Claude consulte tus entregas, notas y materiales. Todo se ejecuta en tu ordenador, sin telemetría. Basado en DUTIC-MCP de JOSETRA44.",
+  "author": { "name": "Pablo Salas Ibáñez", "url": "https://github.com/PabloSalas11" },
+  "repository": { "type": "git", "url": "https://github.com/PabloSalas11/uca-campus-mcp" },
+  "homepage": "https://github.com/PabloSalas11/uca-campus-mcp",
+  "license": "MIT",
+  "icon": "icon.png",
+  "keywords": ["uca", "moodle", "campus virtual", "universidad de cádiz"],
+  "server": {
+    "type": "node",
+    "entry_point": "dist/mcp/server.js",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/dist/mcp/server.js"],
+      "env": {
+        "UCA_MOODLE_PREFIX": "${user_config.moodlePrefix}"
+      }
+    }
+  },
+  "user_config": {
+    "moodlePrefix": {
+      "type": "string",
+      "title": "Prefijo del Moodle de tu centro",
+      "description": "Lo que va antes del curso en la URL de tus asignaturas (https://av03-26-27.uca.es → av03). Déjalo como está si no sabes qué es.",
+      "default": "av03",
+      "required": false
+    }
+  },
+  "compatibility": {
+    "claude_desktop": ">=0.10.0",
+    "platforms": ["win32", "darwin", "linux"],
+    "runtimes": { "node": ">=20.0.0" }
+  }
+}
