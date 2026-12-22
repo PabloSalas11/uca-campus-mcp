@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   writeFileSync,
   copyFileSync as cp,
 } from "node:fs";
@@ -120,11 +121,27 @@ function installSkill(): SetupResult[] {
   });
 }
 
-/** Dónde guarda Claude Desktop su configuración en cada sistema. */
+/**
+ * Dónde guarda Claude Desktop su configuración en cada sistema. En Windows, si se instaló desde
+ * la Microsoft Store o con el instalador MSIX, la carpeta real está virtualizada dentro de
+ * %LOCALAPPDATA%\\Packages\\Claude_…\\LocalCache\\Roaming\\Claude.
+ */
 function claudeDesktopConfigPath(): string {
   if (process.platform === "win32") {
     const appData = process.env.APPDATA || join(HOME, "AppData", "Roaming");
-    return join(appData, "Claude", "claude_desktop_config.json");
+    const classic = join(appData, "Claude");
+    const localAppData = process.env.LOCALAPPDATA || join(HOME, "AppData", "Local");
+    const packages = join(localAppData, "Packages");
+    try {
+      for (const name of readdirSync(packages)) {
+        if (!/^(AnthropicPBC\.)?Claude/i.test(name)) continue;
+        const dir = join(packages, name, "LocalCache", "Roaming", "Claude");
+        if (existsSync(dir)) return join(dir, "claude_desktop_config.json");
+      }
+    } catch {
+      /* sin carpeta Packages: instalación clásica */
+    }
+    return join(classic, "claude_desktop_config.json");
   }
   if (process.platform === "darwin") {
     return join(HOME, "Library", "Application Support", "Claude", "claude_desktop_config.json");
