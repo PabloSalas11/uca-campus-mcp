@@ -10,6 +10,8 @@ import {
   CHROME_USER_AGENT,
   DATA_DIR,
   isCampusHost,
+  PORTAL_COURSES_URL,
+  PORTAL_URL,
   SSO_HOST,
 } from "./config.js";
 import { contextFor, currentContext, type SemesterContext } from "./context.js";
@@ -78,28 +80,59 @@ async function waitForDashboardPage(
       if (isDashboardUrl(pg.url())) return pg;
     }
     for (const pg of context.pages()) {
-      let host = "";
+      let url: URL;
       try {
-        host = new URL(pg.url()).host;
+        url = new URL(pg.url());
       } catch {
         continue;
       }
-      const stranded = host !== SSO_HOST && (isCampusHost(host) || host.endsWith("uca.es"));
-      if (!stranded) {
+      if (url.host === SSO_HOST) {
+        strandedSince.delete(pg);
+        continue;
+      }
+      // Cualquier página del Moodle con sesión iniciada vale: se lleva al Área personal.
+      if (isCampusHost(url.host) && !/\/login\//.test(url.pathname)) {
+        const loggedIn = await pg
+          .evaluate(`!!(window.M && M.cfg && M.cfg.sesskey) && !document.body.classList.contains("notloggedin")`)
+          .catch(() => false);
+        if (loggedIn) {
+          await pg.goto(dashboardUrl, { waitUntil: "domcontentloaded", timeout: 60_000 }).catch(() => {});
+          continue;
+        }
+      }
+      // Tras el login, el SSO de la UCA suele dejarte en el portal (campusvirtual.uca.es) y no en
+      // el Moodle. Desde ahí se entra igual que lo haría una persona: lista de cursos del portal
+      // y clic en "Acceder al curso" de una asignatura de este curso académico.
+      if (url.host !== new URL(PORTAL_URL).host) {
         strandedSince.delete(pg);
         continue;
       }
       const since = strandedSince.get(pg) ?? Date.now();
       strandedSince.set(pg, since);
-      if (Date.now() - since > 4_000 && Date.now() - lastRedirectAt > 15_000) {
-        lastRedirectAt = Date.now();
-        strandedSince.delete(pg);
-        onStatus(`Sesión iniciada en ${host}; entrando al Área personal de Moodle…`);
-        try {
-          await pg.goto(dashboardUrl, { waitUntil: "domcontentloaded", timeout: 60_000 });
-        } catch {
-          /* se reintenta en la siguiente vuelta */
+      if (Date.now() - since < 3_000 || Date.now() - lastRedirectAt < 15_000) continue;
+      lastRedirectAt = Date.now();
+      strandedSince.delete(pg);
+      const targetHost = new URL(dashboardUrl).host;
+      onStatus(`Sesión iniciada en el portal; entrando a Moodle (${targetHost}) desde tu lista de cursos…`);
+      try {
+        if (!url.pathname.includes("/cursos/actuales")) {
+          await pg.goto(PORTAL_COURSES_URL, { waitUntil: "domcontentloaded", timeout: 60_000 });
         }
+        const link = pg.locator(`a[href^="https://${targetHost}/moodle/"]`).first();
+        if ((await link.count()) === 0) {
+          throw new Error(
+            `En tu lista de cursos del portal no hay ninguna asignatura en ${targetHost}. ` +
+              "Prueba con otro curso académico (`ucacv semester use …`).",
+          );
+        }
+        const href = await link.getAttribute("href");
+        // Misma pestaña, como un clic normal, para que el Moodle reciba la navegación desde el portal.
+        await link.evaluate((a) => a.removeAttribute("target"));
+        await Promise.all([pg.waitForURL((u) => u.host !== url.host, { timeout: 60_000 }).catch(() => {}), link.click()]);
+        onStatus(`Abriendo ${href}…`);
+      } catch (err) {
+        if (/no hay ninguna asignatura/.test(String((err as Error).message))) throw err;
+        /* se reintenta en la siguiente vuelta */
       }
     }
     // En segundo plano nadie puede escribir la contraseña: si el SSO muestra su formulario de

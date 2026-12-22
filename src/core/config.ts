@@ -17,6 +17,9 @@ export const MOODLE_PREFIX = (process.env.UCA_MOODLE_PREFIX?.trim() || "av03").t
 /** Portal del Campus Virtual (listado de cursos, no es Moodle). */
 export const PORTAL_URL = "https://campusvirtual.uca.es";
 
+/** Lista de cursos del estudiante en el portal (con los enlaces "Acceder al curso"). */
+export const PORTAL_COURSES_URL = `${PORTAL_URL}/intranet/es/cursos/actuales/estudiante/`;
+
 /** Host del Single Sign-On de la UCA. */
 export const SSO_HOST = "adas.uca.es";
 
