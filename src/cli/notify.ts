@@ -14,6 +14,8 @@ import { fetchResourceBuffer } from "../domain/resources.js";
 import { looksLikePdf } from "../domain/documents.js";
 import { loadIdentity } from "../core/identity.js";
 import { observeIdentity } from "../domain/identity.js";
+import { getNotifications, isCoveredElsewhere, isForumPost } from "../domain/notifications.js";
+import type { MailMessage } from "../domain/mail.js";
 import type { Session } from "../core/session.js";
 import { formatDate, relativeDue } from "./format.js";
 import { mark } from "./ui.js";
@@ -98,6 +100,8 @@ interface NotifyState {
   expiredAlertAt?: number;
   /** Ids de correos del Campus ya vistos. Ausente = aún no se ha tomado la línea base del correo. */
   seenMail?: number[];
+  /** Ids de notificaciones del Campus ya vistas (avisos de foros, etc.). Ausente = sin línea base. */
+  seenNotices?: number[];
 }
 
 function statePaths() {
@@ -209,7 +213,59 @@ async function newMailLines(session: Session, state: NotifyState): Promise<strin
   return important;
 }
 
+/**
+ * Notificaciones del Campus (lo que llega al correo "vía CV UCA"): avisos de foros resumidos y
+ * clasificados como los correos; el resto, en una lista corta. Se omite lo que ya cubren los
+ * otros avisos (correo del curso, plazos de entrega).
+ */
+async function newNoticeLines(session: Session, state: NotifyState): Promise<string[]> {
+  if (process.env.UCA_NOTIFY_NOTICES?.trim().toLowerCase() === "off") return [];
+  const notices = await getNotifications(session);
+  if (!state.seenNotices) {
+    state.seenNotices = notices.map((n) => n.id);
+    return [];
+  }
+  const seen = new Set(state.seenNotices);
+  const fresh = notices.filter((n) => !seen.has(n.id)).reverse();
+  const important: string[] = [];
+  const other: string[] = [];
+  for (const n of fresh) {
+    seen.add(n.id);
+    if (isCoveredElsewhere(n)) continue;
+    const where = n.where ? ` <i>(${esc(n.where)})</i>` : "";
+    if (!isForumPost(n)) {
+      other.push(`• ${esc(n.subject)}${where}`);
+      continue;
+    }
+    const asMail: MailMessage = {
+      id: n.id, courseId: 0, courseName: n.where ?? "", folderId: null, from: "", subject: n.subject,
+      date: "", unread: !n.read, url: n.url ?? "", to: null, body: n.text, attachments: [],
+    };
+    const triage = await triageMail(asMail);
+    if (triage.important) important.push(`📢 <b>Aviso</b>: <b>${esc(n.subject)}</b>${where}\n${esc(triage.summary)}`);
+    else other.push(`• ${esc(n.subject)}${where}`);
+  }
+  const current = new Set(notices.map((n) => n.id));
+  state.seenNotices = [...seen].filter((id) => current.has(id));
+  if (other.length && process.env.UCA_MAIL_ONLY_IMPORTANT?.trim() !== "1") {
+    important.push(`🔔 <b>Otros avisos del Campus</b>:\n${other.join("\n")}`);
+  }
+  return important;
+}
+
 export function registerNotifyCommands(program: Command): void {
+  program
+    .command("avisos")
+    .description("Últimas notificaciones del Campus (avisos de foros, plazos, cuestionarios…).")
+    .option("-n, --limit <n>", "Cuántas mostrar", "15")
+    .action(async (opts: { limit: string }) => {
+      const list = await withSession((s) => getNotifications(s, Number(opts.limit) || 15), { mode: "headless-only" });
+      if (!list.length) return out(`${mark.ok()} No hay notificaciones.`);
+      for (const n of list) {
+        out(`${n.read ? " " : "●"} ${formatDate(n.timecreated)}  ${n.subject}  [${n.component}${n.eventtype ? "/" + n.eventtype : ""}]`);
+      }
+    });
+
   program
     .command("notify")
     .description(
@@ -240,7 +296,13 @@ export function registerNotifyCommands(program: Command): void {
         const { changes, previousAt, snapshot, mailLines } = await withSession(
           async (s) => {
             const result = await checkChanges(s, { file: statePaths().snapshot });
-            return { ...result, mailLines: await newMailLines(s, state) };
+            const mailLines = await newMailLines(s, state);
+            const noticeLines = await newNoticeLines(s, state).catch((err: Error) => {
+              if (err instanceof SessionExpiredError) throw err;
+              process.stderr.write(`Notificaciones del Campus no disponibles: ${err.message}\n`);
+              return [] as string[];
+            });
+            return { ...result, mailLines: [...noticeLines, ...mailLines] };
           },
           { mode: "headless-only" },
         );

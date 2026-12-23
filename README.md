@@ -130,7 +130,11 @@ También vigila el **correo interno del Campus** (el "Correo del curso" de cada 
 correo nuevo se clasifica según si te afecta (exámenes, notas, entregas, cambios de fecha o de aula…)
 y se resume. Si en el equipo está **Claude Code** con tu sesión iniciada, lo hace Claude (con tu
 suscripción, sin herramientas); si no, una regla por palabras clave. Los correos se dejan como no
-leídos. Si un correo trae un **PDF de calificaciones**, busca tu fila (por tu nombre del Campus o por tu
+leídos. También manda las **notificaciones del Campus** (lo mismo que te llega al correo "vía CV UCA"):
+los avisos de foros importantes, resumidos, y el resto en una lista corta. Para verlas a mano:
+`ucacv avisos`. Se desactivan con `UCA_NOTIFY_NOTICES=off`.
+
+Si un correo trae un **PDF de calificaciones**, busca tu fila (por tu nombre del Campus o por tu
 identificador) y te manda sólo tus puntuaciones; las filas del resto de la clase no salen del
 servidor. Para buscar también por DNI o identificador del Campus (incluido el DNI enmascarado tipo
 `***4567**`), crea `~/.config/uca-campus/me.env` con `UCA_ID=u12345678` y `chmod 600`.

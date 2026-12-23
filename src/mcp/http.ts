@@ -81,7 +81,9 @@ export async function startHttpServer(buildServer: () => McpServer, port: number
           await transport.handleRequest(req, res, body);
           return;
         }
-        fail(res, 400, "Sesión MCP no válida o caducada");
+        // Sesión desconocida (p. ej. tras reiniciar el servicio): 404 hace que el cliente
+        // abra una sesión nueva por su cuenta, como pide la especificación de MCP.
+        fail(res, sessionId ? 404 : 400, "Sesión MCP no válida o caducada");
         return;
       }
 
@@ -89,7 +91,7 @@ export async function startHttpServer(buildServer: () => McpServer, port: number
         await existing.handleRequest(req, res);
         return;
       }
-      fail(res, 400, "Sesión MCP no válida o caducada");
+      fail(res, sessionId ? 404 : 400, "Sesión MCP no válida o caducada");
     } catch (err) {
       process.stderr.write(`HTTP: ${(err as Error).message}\n`);
       fail(res, 500, "Error interno");
