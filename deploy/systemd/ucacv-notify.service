@@ -8,4 +8,6 @@ Type=oneshot
 # Define UCA_TELEGRAM_TOKEN y UCA_TELEGRAM_CHAT_ID (chmod 600). Ver README.
 EnvironmentFile=%h/.config/uca-campus/telegram.env
 Environment=UCA_BROWSER_CHANNEL=chromium
+# Para que encuentre `claude` (Claude Code) y pueda resumir los correos.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/usr/bin/env ucacv notify

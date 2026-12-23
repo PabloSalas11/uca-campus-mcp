@@ -28,6 +28,7 @@ Incluye dos cosas:
 | `uca_check_changes` | Novedades desde la última vez (tareas o notas nuevas) |
 | `uca_list_participants` / `uca_get_course_teachers` | Participantes y profesorado de una asignatura |
 | `uca_semester_*` | Cambiar de curso académico (cada curso es un Moodle distinto) |
+| `uca_mail_list` / `uca_mail_read` | Correo interno del Campus: bandeja de entrada y lectura (sin marcar como leído) |
 | `uca_login` | Abrir el inicio de sesión de la UCA en Chrome (tú escribes la contraseña) |
 
 ## Cómo funciona
@@ -123,6 +124,13 @@ sudo loginctl enable-linger "$USER"   # que funcione aunque no tengas sesión SS
 `ucacv notify` revisa el Campus y te escribe por Telegram **sólo cuando hay algo**: tareas nuevas
 (también ocultas), notas publicadas o cambiadas, fechas cambiadas y entregas sin entregar que vencen
 en 48 h, 24 h y 3 h. Si la sesión caduca y no puede renovarse, también te avisa.
+
+También vigila el **correo interno del Campus** (el "Correo del curso" de cada asignatura): cada
+correo nuevo se clasifica según si te afecta (exámenes, notas, entregas, cambios de fecha o de aula…)
+y se resume. Si en el equipo está **Claude Code** con tu sesión iniciada, lo hace Claude (con tu
+suscripción, sin herramientas); si no, una regla por palabras clave. Los correos se dejan como no
+leídos. Opciones: `UCA_NOTIFY_MAIL=off` (no vigilar el correo), `UCA_MAIL_AI=off` (sólo palabras
+clave), `UCA_MAIL_ONLY_IMPORTANT=1` (no listar los correos sin importancia).
 
 1. Crea un bot hablando con **@BotFather** en Telegram (`/newbot`) y copia el token.
 2. Escríbele `/start` a tu bot.

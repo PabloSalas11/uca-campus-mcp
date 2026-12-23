@@ -7,6 +7,9 @@ import { currentContext } from "../core/context.js";
 import { SessionExpiredError } from "../core/errors.js";
 import { formatSemesterLabel } from "../core/semester.js";
 import { checkChanges, type Changes, type Snapshot } from "../domain/watch.js";
+import { listAllMail, readMail } from "../domain/mail.js";
+import { triageMail } from "../domain/mailTriage.js";
+import type { Session } from "../core/session.js";
 import { formatDate, relativeDue } from "./format.js";
 import { mark } from "./ui.js";
 
@@ -88,6 +91,8 @@ interface NotifyState {
   reminders: string[];
   /** Último aviso de sesión caducada (ms), para no repetirlo cada hora. */
   expiredAlertAt?: number;
+  /** Ids de correos del Campus ya vistos. Ausente = aún no se ha tomado la línea base del correo. */
+  seenMail?: number[];
 }
 
 function statePaths() {
@@ -130,10 +135,53 @@ function dueReminders(snapshot: Snapshot, state: NotifyState): string[] {
   return lines;
 }
 
+/**
+ * Correos nuevos del Campus: los abre (dejándolos sin leer), los clasifica y los resume. Los que
+ * le afectan van destacados con su resumen; el resto, en una línea. La primera vez sólo guarda
+ * los que ya había, para no avisar de correos antiguos.
+ */
+async function newMailLines(session: Session, state: NotifyState): Promise<string[]> {
+  if (process.env.UCA_NOTIFY_MAIL?.trim().toLowerCase() === "off") return [];
+  const inbox = await listAllMail(session);
+  if (!state.seenMail) {
+    state.seenMail = inbox.map((m) => m.id);
+    return [];
+  }
+  const seen = new Set(state.seenMail);
+  const fresh = inbox.filter((m) => !seen.has(m.id));
+  const important: string[] = [];
+  const other: string[] = [];
+  for (const summary of fresh) {
+    try {
+      const mail = await readMail(session, summary, { keepUnread: true });
+      const triage = await triageMail(mail);
+      const head = `<b>${esc(mail.subject)}</b>\n<i>${esc(mail.courseName)} · ${esc(mail.from)}</i>`;
+      const files = mail.attachments.length ? `\n📎 ${esc(mail.attachments.map((a) => a.name).join(", "))}` : "";
+      if (triage.important) {
+        important.push(`🔴 <b>Correo importante</b>: ${head}\n${esc(triage.summary)}${files}`);
+      } else {
+        other.push(`• ${esc(mail.subject)} <i>(${esc(mail.courseName)})</i>`);
+      }
+    } catch {
+      other.push(`• ${esc(summary.subject)} <i>(${esc(summary.courseName)})</i>`);
+    }
+    seen.add(summary.id);
+  }
+  // Sólo se recuerdan ids que siguen en la bandeja (evita que la lista crezca sin fin).
+  const current = new Set(inbox.map((m) => m.id));
+  state.seenMail = [...seen].filter((id) => current.has(id));
+  if (other.length && process.env.UCA_MAIL_ONLY_IMPORTANT?.trim() !== "1") {
+    important.push(`📨 <b>Otros correos</b> (sin nada urgente):\n${other.join("\n")}`);
+  }
+  return important;
+}
+
 export function registerNotifyCommands(program: Command): void {
   program
     .command("notify")
-    .description("Avisos por Telegram: manda un mensaje sólo si hay tareas o notas nuevas, o entregas a punto de vencer.")
+    .description(
+      "Avisos por Telegram: manda un mensaje sólo si hay tareas, notas o correos nuevos, o entregas a punto de vencer.",
+    )
     .option("--chat-id", "Muestra el id de tu chat con el bot (escríbele algo antes).")
     .option("--test", "Envía un mensaje de prueba.")
     .action(async (opts: { chatId?: boolean; test?: boolean }) => {
@@ -156,11 +204,14 @@ export function registerNotifyCommands(program: Command): void {
       setCacheRefresh(true);
       const state = await loadState();
       try {
-        const { changes, previousAt, snapshot } = await withSession(
-          (s) => checkChanges(s, { file: statePaths().snapshot }),
+        const { changes, previousAt, snapshot, mailLines } = await withSession(
+          async (s) => {
+            const result = await checkChanges(s, { file: statePaths().snapshot });
+            return { ...result, mailLines: await newMailLines(s, state) };
+          },
           { mode: "headless-only" },
         );
-        const lines = [...(changes ? formatChanges(changes) : []), ...dueReminders(snapshot, state)];
+        const lines = [...mailLines, ...(changes ? formatChanges(changes) : []), ...dueReminders(snapshot, state)];
         delete state.expiredAlertAt;
         await saveState(state);
         if (!previousAt) {
