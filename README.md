@@ -137,6 +137,11 @@ aviso lleva el enlace al Campus, los enlaces del mensaje y sus archivos adjuntos
 salen por sus siglas (SSI, PCTR…); para cambiar alguna, `UCA_COURSE_ALIASES="Nombre=SIGLAS"`.
 Se desactivan con `UCA_NOTIFY_NOTICES=off`.
 
+**IA local con Ollama.** Clasificar correos y avisos y resumir tu fila de notas lo hace primero un
+modelo en tu propio equipo con [Ollama](https://ollama.com) (por defecto `qwen3:4b`; con una
+gráfica de 6 GB va sobrado) y, si no responde o contesta mal, Claude Code (`claude -p`). Variables:
+`UCA_AI=auto|ollama|claude|off`, `UCA_OLLAMA_MODEL` y `UCA_OLLAMA_URL`.
+
 Si un correo trae un **PDF de calificaciones**, busca tu fila (por tu nombre del Campus o por tu
 identificador) y te manda sólo tus puntuaciones; las filas del resto de la clase no salen del
 servidor. Para buscar también por DNI o identificador del Campus (incluido el DNI enmascarado tipo

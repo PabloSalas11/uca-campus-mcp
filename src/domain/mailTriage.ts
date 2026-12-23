@@ -1,20 +1,20 @@
-import { spawn } from "node:child_process";
+import { askLlm, aiMode, parseJsonObject, type LlmBackend } from "../core/llm.js";
 import type { MailMessage } from "./mail.js";
 
 /**
  * Clasifica un correo del Campus: ¿le afecta al alumno (examen, notas, entregas, cambios de
  * clase…)? y lo resume en una o dos frases.
  *
- * Si el equipo tiene Claude Code instalado y con sesión iniciada (comando `claude`), se le pide a
+ * Se le pide al modelo de lenguaje (Qwen en local con Ollama, o Claude Code de reserva: ver core/llm.ts) a
  * él, sin herramientas ni MCP, usando la suscripción del propio usuario. Si no, se usa una regla
- * por palabras clave. Se puede forzar con UCA_MAIL_AI=off.
+ * por palabras clave. Se puede forzar con UCA_AI=off.
  */
 
 export interface MailTriage {
   important: boolean;
   reason: string;
   summary: string;
-  by: "claude" | "keywords";
+  by: LlmBackend | "keywords";
 }
 
 const KEYWORDS = [
@@ -36,36 +36,8 @@ function byKeywords(mail: MailMessage): MailTriage {
   };
 }
 
-function runClaude(prompt: string, timeoutMs = 120_000): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(
-      "claude",
-      ["-p", "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--model", "haiku"],
-      { stdio: ["pipe", "pipe", "pipe"] },
-    );
-    let out = "";
-    let err = "";
-    const timer = setTimeout(() => {
-      child.kill("SIGKILL");
-      reject(new Error("claude: tiempo agotado"));
-    }, timeoutMs);
-    child.stdout.on("data", (d) => (out += d));
-    child.stderr.on("data", (d) => (err += d));
-    child.on("error", (e) => {
-      clearTimeout(timer);
-      reject(e);
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      if (code === 0) resolve(out);
-      else reject(new Error(`claude salió con código ${code}: ${err.slice(0, 200)}`));
-    });
-    child.stdin.end(prompt);
-  });
-}
-
 export async function triageMail(mail: MailMessage): Promise<MailTriage> {
-  if (process.env.UCA_MAIL_AI?.trim().toLowerCase() === "off") return byKeywords(mail);
+  if (aiMode() === "off") return byKeywords(mail);
   const prompt = [
     "Eres el asistente de un estudiante universitario. Clasifica este correo de una asignatura del Campus Virtual.",
     'Responde SOLO con un objeto JSON, sin texto alrededor: {"important": true|false, "reason": "…", "summary": "…"}',
@@ -86,13 +58,19 @@ export async function triageMail(mail: MailMessage): Promise<MailTriage> {
     "</correo>",
   ].join("\n");
   try {
-    const raw = await runClaude(prompt);
-    const json = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1)) as Partial<MailTriage>;
+    const { value, by } = await askLlm(prompt, {
+      json: true,
+      validate: (text) => {
+        const json = parseJsonObject<Partial<MailTriage>>(text);
+        if (typeof json.important !== "boolean" || !json.summary) throw new Error("respuesta incompleta");
+        return json;
+      },
+    });
     return {
-      important: Boolean(json.important),
-      reason: String(json.reason ?? ""),
-      summary: String(json.summary ?? ""),
-      by: "claude",
+      important: Boolean(value.important),
+      reason: String(value.reason ?? ""),
+      summary: String(value.summary ?? ""),
+      by,
     };
   } catch {
     return byKeywords(mail);

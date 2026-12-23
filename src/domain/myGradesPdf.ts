@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { askLlm, aiMode, type LlmBackend } from "../core/llm.js";
 import { getDocumentProxy } from "unpdf";
 
 /**
@@ -23,7 +23,7 @@ export interface MyGradesResult {
   matches: { page: number; header: string[] | null; row: string[] }[];
   /** Interpretación legible ("Ejercicio 1: 2,5 · Final: 7,25"), si hay coincidencias. */
   summary: string | null;
-  by: "claude" | "columns" | null;
+  by: LlmBackend | "columns" | null;
 }
 
 interface TextItem {
@@ -120,31 +120,6 @@ export function findMyRows(
   return matches;
 }
 
-function runClaude(prompt: string, timeoutMs = 90_000): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(
-      "claude",
-      ["-p", "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--model", "haiku"],
-      { stdio: ["pipe", "pipe", "pipe"] },
-    );
-    let out = "";
-    const timer = setTimeout(() => {
-      child.kill("SIGKILL");
-      reject(new Error("claude: tiempo agotado"));
-    }, timeoutMs);
-    child.stdout.on("data", (d) => (out += d));
-    child.on("error", (e) => {
-      clearTimeout(timer);
-      reject(e);
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      code === 0 ? resolve(out.trim()) : reject(new Error(`claude salió con código ${code}`));
-    });
-    child.stdin.end(prompt);
-  });
-}
-
 function byColumns(m: MyGradesResult["matches"][number]): string {
   if (m.header && m.header.length === m.row.length) {
     return m.header.map((h, i) => `${h}: ${m.row[i]}`).join(" · ");
@@ -162,12 +137,12 @@ export async function myGradesInPdf(
   const matches = findMyRows(rows, me);
   if (!matches.length) return { found: false, matches: [], summary: null, by: null };
 
-  if (process.env.UCA_MAIL_AI?.trim().toLowerCase() !== "off") {
+  if (aiMode() !== "off") {
     try {
       const table = matches
         .map((m) => `Cabecera: ${m.header ? m.header.join(" | ") : "(no detectada)"}\nFila del alumno: ${m.row.join(" | ")}`)
         .join("\n\n");
-      const summary = await runClaude(
+      const { value: summary, by } = await askLlm(
         [
           "Esta es la fila de un estudiante en un PDF de calificaciones" + (context.title ? ` ("${context.title}")` : "") + ".",
           "Escribe en UNA línea, en español, sus puntuaciones con el nombre de cada columna y la nota final si aparece,",
@@ -177,10 +152,11 @@ export async function myGradesInPdf(
           table,
           "</tabla>",
         ].join("\n"),
+        { validate: (t) => { const line = t.split("\n").map((l) => l.trim()).filter(Boolean).join(" "); if (!line) throw new Error("vacío"); return line; } },
       );
-      if (summary) return { found: true, matches, summary, by: "claude" };
+      if (summary) return { found: true, matches, summary, by };
     } catch {
-      /* sin Claude: se interpreta por columnas */
+      /* sin modelo disponible: se interpreta por columnas */
     }
   }
   return { found: true, matches, summary: matches.map(byColumns).join("\n"), by: "columns" };
