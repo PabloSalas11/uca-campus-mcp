@@ -9,6 +9,11 @@ import { formatSemesterLabel } from "../core/semester.js";
 import { checkChanges, type Changes, type Snapshot } from "../domain/watch.js";
 import { listAllMail, readMail } from "../domain/mail.js";
 import { triageMail } from "../domain/mailTriage.js";
+import { myGradesInPdf } from "../domain/myGradesPdf.js";
+import { fetchResourceBuffer } from "../domain/resources.js";
+import { looksLikePdf } from "../domain/documents.js";
+import { loadIdentity } from "../core/identity.js";
+import { observeIdentity } from "../domain/identity.js";
 import type { Session } from "../core/session.js";
 import { formatDate, relativeDue } from "./format.js";
 import { mark } from "./ui.js";
@@ -135,6 +140,29 @@ function dueReminders(snapshot: Snapshot, state: NotifyState): string[] {
   return lines;
 }
 
+/** Busca tu fila en los PDF adjuntos de un correo. */
+async function myGradesFromAttachments(
+  session: Session,
+  attachments: { name: string; url: string }[],
+): Promise<string[]> {
+  const pdfs = attachments.filter((a) => /\.pdf($|\?)/i.test(a.name) || /\.pdf($|\?)/i.test(a.url));
+  if (!pdfs.length) return [];
+  const identity = loadIdentity() ?? (await observeIdentity(session).catch(() => null));
+  const me = { name: identity?.name ?? null, id: process.env.UCA_ID ?? null };
+  const lines: string[] = [];
+  for (const pdf of pdfs) {
+    try {
+      const file = await fetchResourceBuffer(session, pdf.url, 20 * 1024 * 1024);
+      if (!looksLikePdf(file.buffer, file.contentType)) continue;
+      const result = await myGradesInPdf(file.buffer, me, { title: pdf.name });
+      if (result.found && result.summary) lines.push(`<i>${esc(pdf.name)}</i>: ${esc(result.summary)}`);
+    } catch {
+      /* un adjunto ilegible no tumba el aviso */
+    }
+  }
+  return lines;
+}
+
 /**
  * Correos nuevos del Campus: los abre (dejándolos sin leer), los clasifica y los resume. Los que
  * le afectan van destacados con su resumen; el resto, en una línea. La primera vez sólo guarda
@@ -157,6 +185,11 @@ async function newMailLines(session: Session, state: NotifyState): Promise<strin
       const triage = await triageMail(mail);
       const head = `<b>${esc(mail.subject)}</b>\n<i>${esc(mail.courseName)} · ${esc(mail.from)}</i>`;
       const files = mail.attachments.length ? `\n📎 ${esc(mail.attachments.map((a) => a.name).join(", "))}` : "";
+      const grades = await myGradesFromAttachments(session, mail.attachments);
+      if (grades.length) {
+        important.push(`📝 <b>Tus notas</b> en ${head}\n${grades.join("\n")}`);
+        continue;
+      }
       if (triage.important) {
         important.push(`🔴 <b>Correo importante</b>: ${head}\n${esc(triage.summary)}${files}`);
       } else {

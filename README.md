@@ -29,6 +29,7 @@ Incluye dos cosas:
 | `uca_list_participants` / `uca_get_course_teachers` | Participantes y profesorado de una asignatura |
 | `uca_semester_*` | Cambiar de curso académico (cada curso es un Moodle distinto) |
 | `uca_mail_list` / `uca_mail_read` | Correo interno del Campus: bandeja de entrada y lectura (sin marcar como leído) |
+| `uca_my_grades_in_pdf` | Busca solo tu fila en un PDF de notas y te dice tus puntuaciones |
 | `uca_login` | Abrir el inicio de sesión de la UCA en Chrome (tú escribes la contraseña) |
 
 ## Cómo funciona
@@ -129,7 +130,12 @@ También vigila el **correo interno del Campus** (el "Correo del curso" de cada 
 correo nuevo se clasifica según si te afecta (exámenes, notas, entregas, cambios de fecha o de aula…)
 y se resume. Si en el equipo está **Claude Code** con tu sesión iniciada, lo hace Claude (con tu
 suscripción, sin herramientas); si no, una regla por palabras clave. Los correos se dejan como no
-leídos. Opciones: `UCA_NOTIFY_MAIL=off` (no vigilar el correo), `UCA_MAIL_AI=off` (sólo palabras
+leídos. Si un correo trae un **PDF de calificaciones**, busca tu fila (por tu nombre del Campus o por tu
+identificador) y te manda sólo tus puntuaciones; las filas del resto de la clase no salen del
+servidor. Para buscar también por DNI o identificador del Campus (incluido el DNI enmascarado tipo
+`***4567**`), crea `~/.config/uca-campus/me.env` con `UCA_ID=u12345678` y `chmod 600`.
+
+Opciones: `UCA_NOTIFY_MAIL=off` (no vigilar el correo), `UCA_MAIL_AI=off` (sólo palabras
 clave), `UCA_MAIL_ONLY_IMPORTANT=1` (no listar los correos sin importancia).
 
 1. Crea un bot hablando con **@BotFather** en Telegram (`/newbot`) y copia el token.

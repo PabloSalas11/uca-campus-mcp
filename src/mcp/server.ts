@@ -58,6 +58,11 @@ import {
   removeDashboardBlock,
 } from "../domain/dashboard.js";
 import { listAllMail, readMail } from "../domain/mail.js";
+import { myGradesInPdf } from "../domain/myGradesPdf.js";
+import { fetchResourceBuffer } from "../domain/resources.js";
+import { looksLikePdf } from "../domain/documents.js";
+import { loadIdentity } from "../core/identity.js";
+import { observeIdentity } from "../domain/identity.js";
 
 /**
  * En contexto MCP la renovación de sesión es "headless-only": si el SSO de la UCA sigue
@@ -757,6 +762,29 @@ registerScoped(
       withSession(async (s) => {
         const { to: _to, ...mail } = await readMail(s, { id, folderId: folderId ?? null, unread });
         return mail;
+      }, { mode: MCP_MODE }),
+    ),
+);
+
+registerScoped(
+  "uca_my_grades_in_pdf",
+  {
+    title: "Mis notas en un PDF de calificaciones",
+    description:
+      "Descarga un PDF del Campus (adjunto de un correo o material de una asignatura) y busca SÓLO la fila del " +
+      "usuario, por su nombre o su identificador (DNI, también enmascarado tipo ***4567**, o u+DNI). Devuelve la " +
+      "cabecera de la tabla y esa fila, con una interpretación de sus puntuaciones. No devuelve datos de otros alumnos.",
+    inputSchema: {
+      url: z.string().describe("URL del PDF en el Campus (pluginfile.php o la vista del recurso)."),
+    },
+  },
+  async ({ url }) =>
+    tool(() =>
+      withSession(async (s) => {
+        const identity = loadIdentity() ?? (await observeIdentity(s).catch(() => null));
+        const file = await fetchResourceBuffer(s, url, 20 * 1024 * 1024);
+        if (!looksLikePdf(file.buffer, file.contentType)) throw new Error("El archivo no es un PDF.");
+        return myGradesInPdf(file.buffer, { name: identity?.name ?? null, id: process.env.UCA_ID ?? null }, { title: file.filename ?? undefined });
       }, { mode: MCP_MODE }),
     ),
 );
