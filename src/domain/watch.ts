@@ -122,18 +122,18 @@ export function diffSnapshots(prev: Snapshot, curr: Snapshot): Changes {
   return { newTasks, submissionChanges, dueDateChanges, newGrades, gradeChanges, hasChanges };
 }
 
-export async function loadSnapshot(): Promise<Snapshot | null> {
+export async function loadSnapshot(file: string = snapshotFile()): Promise<Snapshot | null> {
   try {
-    return JSON.parse(await readFile(snapshotFile(), "utf8")) as Snapshot;
+    return JSON.parse(await readFile(file, "utf8")) as Snapshot;
   } catch {
     return null;
   }
 }
 
-export async function saveSnapshot(snap: Snapshot): Promise<void> {
+export async function saveSnapshot(snap: Snapshot, file: string = snapshotFile()): Promise<void> {
   const ctx = currentContext();
   await mkdir(ctx.paths.dir, { recursive: true });
-  await writeFile(ctx.paths.snapshot, JSON.stringify(snap), "utf8");
+  await writeFile(file, JSON.stringify(snap), "utf8");
 }
 
 export interface WatchResult {
@@ -148,12 +148,12 @@ export interface WatchResult {
  */
 export async function checkChanges(
   session: Session,
-  opts: { save?: boolean } = {},
+  opts: { save?: boolean; file?: string } = {},
 ): Promise<WatchResult> {
-  const { save = true } = opts;
-  const prev = await loadSnapshot();
+  const { save = true, file = snapshotFile() } = opts;
+  const prev = await loadSnapshot(file);
   const snapshot = await takeSnapshot(session);
   const changes = prev ? diffSnapshots(prev, snapshot) : null;
-  if (save) await saveSnapshot(snapshot);
+  if (save) await saveSnapshot(snapshot, file);
   return { changes, previousAt: prev?.takenAt ?? null, snapshot };
 }

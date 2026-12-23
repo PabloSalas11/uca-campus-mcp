@@ -1,0 +1,185 @@
+import type { Command } from "commander";
+import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { withSession } from "../core/auth.js";
+import { setCacheRefresh } from "../core/cache.js";
+import { currentContext } from "../core/context.js";
+import { SessionExpiredError } from "../core/errors.js";
+import { formatSemesterLabel } from "../core/semester.js";
+import { checkChanges, type Changes, type Snapshot } from "../domain/watch.js";
+import { formatDate, relativeDue } from "./format.js";
+import { mark } from "./ui.js";
+
+/**
+ * Avisos por Telegram: revisa el Campus y manda un mensaje SOLO cuando hay algo que contar
+ * (tarea nueva, nota publicada o cambiada, fecha cambiada, entrega cerca de vencer sin entregar,
+ * sesión caducada). Pensado para ejecutarse cada hora con el temporizador de systemd.
+ *
+ * Configuración (variables de entorno, p. ej. en ~/.config/uca-campus/telegram.env, chmod 600):
+ *   UCA_TELEGRAM_TOKEN    token del bot (de @BotFather)
+ *   UCA_TELEGRAM_CHAT_ID  tu chat con el bot (lo da `ucacv notify --chat-id`)
+ *
+ * El bot sólo ENVÍA mensajes a ese chat: no lee ni responde a nadie, así que no expone nada.
+ * Usa su propia línea base (notify-snapshot.json), separada de la de `ucacv watch` y del MCP,
+ * para que revisar a mano no se "coma" los avisos.
+ */
+
+const out = (msg: string): void => {
+  process.stdout.write(msg + "\n");
+};
+
+/** Avisos de entrega: horas antes del vencimiento. */
+const REMINDER_HOURS = [48, 24, 3];
+
+function telegramConfig(): { token: string; chatId: string | null } {
+  const token = process.env.UCA_TELEGRAM_TOKEN?.trim() ?? "";
+  if (!token) throw new Error("Falta UCA_TELEGRAM_TOKEN (el token de tu bot de Telegram, de @BotFather).");
+  return { token, chatId: process.env.UCA_TELEGRAM_CHAT_ID?.trim() || null };
+}
+
+async function telegram(token: string, method: string, body?: Record<string, unknown>): Promise<unknown> {
+  const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+    method: body ? "POST" : "GET",
+    headers: body ? { "Content-Type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const json = (await res.json()) as { ok: boolean; result?: unknown; description?: string };
+  if (!json.ok) throw new Error(`Telegram: ${json.description ?? res.status}`);
+  return json.result;
+}
+
+async function send(text: string): Promise<void> {
+  const { token, chatId } = telegramConfig();
+  if (!chatId) throw new Error("Falta UCA_TELEGRAM_CHAT_ID. Escribe a tu bot y ejecuta `ucacv notify --chat-id`.");
+  // Telegram limita a 4096 caracteres por mensaje.
+  for (let i = 0; i < text.length; i += 4000) {
+    await telegram(token, "sendMessage", {
+      chat_id: chatId,
+      text: text.slice(i, i + 4000),
+      parse_mode: "HTML",
+      disable_web_page_preview: true,
+    });
+  }
+}
+
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+/** Mensaje con las novedades; vacío si no hay nada que contar. */
+function formatChanges(changes: Changes): string[] {
+  const lines: string[] = [];
+  for (const t of changes.newTasks) {
+    const due = t.dueDate ? ` · vence ${formatDate(t.dueDate)} (${relativeDue(t.dueDate)})` : "";
+    lines.push(`📌 <b>Tarea nueva</b>: ${esc(t.name)}\n<i>${esc(t.courseName)}</i>${due}`);
+  }
+  for (const g of changes.newGrades) {
+    lines.push(`📝 <b>Nota publicada</b>: ${esc(g.item)} → <b>${esc(g.grade ?? "")}</b>\n<i>${esc(g.courseName)}</i>`);
+  }
+  for (const g of changes.gradeChanges) {
+    lines.push(`✏️ <b>Nota cambiada</b>: ${esc(g.grade.item)}: ${esc(g.from ?? "")} → <b>${esc(g.to ?? "")}</b>\n<i>${esc(g.grade.courseName)}</i>`);
+  }
+  for (const d of changes.dueDateChanges) {
+    lines.push(`📅 <b>Fecha cambiada</b>: ${esc(d.task.name)}: ${formatDate(d.from)} → <b>${formatDate(d.to)}</b>\n<i>${esc(d.task.courseName)}</i>`);
+  }
+  return lines;
+}
+
+interface NotifyState {
+  /** Avisos de entrega ya enviados: "<clave tarea>:<horas>". */
+  reminders: string[];
+  /** Último aviso de sesión caducada (ms), para no repetirlo cada hora. */
+  expiredAlertAt?: number;
+}
+
+function statePaths() {
+  const dir = currentContext().paths.dir;
+  return { dir, snapshot: join(dir, "notify-snapshot.json"), state: join(dir, "notify-state.json") };
+}
+
+async function loadState(): Promise<NotifyState> {
+  try {
+    return JSON.parse(await readFile(statePaths().state, "utf8")) as NotifyState;
+  } catch {
+    return { reminders: [] };
+  }
+}
+
+async function saveState(state: NotifyState): Promise<void> {
+  const p = statePaths();
+  await mkdir(p.dir, { recursive: true });
+  await writeFile(p.state, JSON.stringify(state), "utf8");
+}
+
+/** Recordatorios de entregas SIN ENTREGAR que vencen pronto, una vez por umbral. */
+function dueReminders(snapshot: Snapshot, state: NotifyState): string[] {
+  const now = Date.now() / 1000;
+  const lines: string[] = [];
+  for (const [key, t] of Object.entries(snapshot.tasks)) {
+    if (t.submission !== "not-submitted" || !t.dueDate || t.dueDate < now) continue;
+    const hoursLeft = (t.dueDate - now) / 3600;
+    // El umbral más pequeño ya alcanzado; los mayores se dan por avisados.
+    const reached = REMINDER_HOURS.filter((h) => hoursLeft <= h);
+    if (!reached.length) continue;
+    const threshold = Math.min(...reached);
+    const id = `${key}:${threshold}`;
+    if (state.reminders.includes(id)) continue;
+    for (const h of reached) if (!state.reminders.includes(`${key}:${h}`)) state.reminders.push(`${key}:${h}`);
+    lines.push(`⏰ <b>Entrega pendiente</b>: ${esc(t.name)}\n<i>${esc(t.courseName)}</i> · vence ${formatDate(t.dueDate)} (${relativeDue(t.dueDate)}) · <b>SIN ENTREGAR</b>`);
+  }
+  // Que la lista no crezca sin fin: sólo se guardan claves de tareas que siguen existiendo.
+  state.reminders = state.reminders.filter((r) => r.split(":").slice(0, -1).join(":") in snapshot.tasks);
+  return lines;
+}
+
+export function registerNotifyCommands(program: Command): void {
+  program
+    .command("notify")
+    .description("Avisos por Telegram: manda un mensaje sólo si hay tareas o notas nuevas, o entregas a punto de vencer.")
+    .option("--chat-id", "Muestra el id de tu chat con el bot (escríbele algo antes).")
+    .option("--test", "Envía un mensaje de prueba.")
+    .action(async (opts: { chatId?: boolean; test?: boolean }) => {
+      if (opts.chatId) {
+        const { token } = telegramConfig();
+        const updates = (await telegram(token, "getUpdates")) as {
+          message?: { chat: { id: number; first_name?: string; username?: string } };
+        }[];
+        const chats = new Map<number, string>();
+        for (const u of updates) if (u.message) chats.set(u.message.chat.id, u.message.chat.username ?? u.message.chat.first_name ?? "");
+        if (!chats.size) return out(`${mark.warn()} No hay mensajes. Escribe /start a tu bot en Telegram y vuelve a ejecutarlo.`);
+        for (const [id, name] of chats) out(`${mark.ok()} UCA_TELEGRAM_CHAT_ID=${id}  (${name})`);
+        return;
+      }
+      if (opts.test) {
+        await send(`✅ Avisos del Campus Virtual activados (${formatSemesterLabel(currentContext().id)}).`);
+        return out(`${mark.ok()} Mensaje de prueba enviado.`);
+      }
+
+      setCacheRefresh(true);
+      const state = await loadState();
+      try {
+        const { changes, previousAt, snapshot } = await withSession(
+          (s) => checkChanges(s, { file: statePaths().snapshot }),
+          { mode: "headless-only" },
+        );
+        const lines = [...(changes ? formatChanges(changes) : []), ...dueReminders(snapshot, state)];
+        delete state.expiredAlertAt;
+        await saveState(state);
+        if (!previousAt) {
+          await send(`👋 Empiezo a vigilar tu Campus Virtual (${formatSemesterLabel(currentContext().id)}). Te avisaré de tareas y notas nuevas y de entregas a punto de vencer.`);
+          return out(`${mark.ok()} Línea base guardada.`);
+        }
+        if (!lines.length) return out(`${mark.ok()} Sin novedades.`);
+        await send(lines.join("\n\n"));
+        out(`${mark.ok()} ${lines.length} aviso(s) enviado(s).`);
+      } catch (err) {
+        if (err instanceof SessionExpiredError) {
+          const day = 24 * 3600 * 1000;
+          if (!state.expiredAlertAt || Date.now() - state.expiredAlertAt > day) {
+            await send("⚠️ La sesión del Campus Virtual ha caducado y no se ha podido renovar sola. Entra por SSH al servidor y ejecuta <code>ucacv login</code>.");
+            state.expiredAlertAt = Date.now();
+            await saveState(state);
+          }
+        }
+        throw err;
+      }
+    });
+}

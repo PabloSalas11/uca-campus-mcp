@@ -118,6 +118,28 @@ systemctl --user enable --now ucacv-keepalive.timer
 sudo loginctl enable-linger "$USER"   # que funcione aunque no tengas sesión SSH abierta
 ```
 
+### Avisos por Telegram
+
+`ucacv notify` revisa el Campus y te escribe por Telegram **sólo cuando hay algo**: tareas nuevas
+(también ocultas), notas publicadas o cambiadas, fechas cambiadas y entregas sin entregar que vencen
+en 48 h, 24 h y 3 h. Si la sesión caduca y no puede renovarse, también te avisa.
+
+1. Crea un bot hablando con **@BotFather** en Telegram (`/newbot`) y copia el token.
+2. Escríbele `/start` a tu bot.
+3. En el servidor:
+
+```bash
+printf 'UCA_TELEGRAM_TOKEN=%s\n' 'TU_TOKEN' > ~/.config/uca-campus/telegram.env
+chmod 600 ~/.config/uca-campus/telegram.env
+set -a; . ~/.config/uca-campus/telegram.env; set +a
+ucacv notify --chat-id          # copia la línea UCA_TELEGRAM_CHAT_ID=… al archivo
+ucacv notify --test
+cp deploy/systemd/ucacv-notify.* ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now ucacv-notify.timer
+```
+
+El bot sólo envía mensajes a tu chat: no lee ni responde a nadie.
+
 ### Como conector remoto (claude.ai web y móvil)
 
 Con `UCA_HTTP_PORT` y `UCA_HTTP_TOKEN`, `uca-campus-mcp` sirve el MCP por HTTP en

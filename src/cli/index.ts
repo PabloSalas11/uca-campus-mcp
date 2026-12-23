@@ -39,6 +39,7 @@ import { formatTaskLine } from "./format.js";
 import { banner, c, mark, progressBar, rule, statusLine, table } from "./ui.js";
 import { MCP_SERVER_PATH, runSetup } from "./setup.js";
 import { registerAulaCommands } from "./aula.js";
+import { registerNotifyCommands } from "./notify.js";
 import { registerSemesterCommands } from "./semester.js";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -798,6 +799,7 @@ function renderGradesSummary(all: CourseGrades[]): void {
 
 registerSemesterCommands(program);
 registerAulaCommands(program);
+registerNotifyCommands(program);
 
 
 program

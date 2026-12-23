@@ -1,0 +1,11 @@
+[Unit]
+Description=Revisar el Campus Virtual UCA y avisar por Telegram cada hora
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=1h
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
