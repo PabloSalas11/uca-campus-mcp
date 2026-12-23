@@ -232,13 +232,14 @@ async function newNoticeLines(session: Session, state: NotifyState): Promise<str
   for (const n of fresh) {
     seen.add(n.id);
     if (isCoveredElsewhere(n)) continue;
-    const where = n.where ? ` <i>(${esc(n.where)})</i>` : "";
+    const place = n.course ?? n.where;
+    const where = place ? ` <i>(${esc(place)})</i>` : "";
     if (!isForumPost(n)) {
       other.push(`• ${esc(n.subject)}${where}`);
       continue;
     }
     const asMail: MailMessage = {
-      id: n.id, courseId: 0, courseName: n.where ?? "", folderId: null, from: "", subject: n.subject,
+      id: n.id, courseId: 0, courseName: n.course ?? n.where ?? "", folderId: null, from: "", subject: n.subject,
       date: "", unread: !n.read, url: n.url ?? "", to: null, body: n.text, attachments: [],
     };
     const triage = await triageMail(asMail);
@@ -262,7 +263,7 @@ export function registerNotifyCommands(program: Command): void {
       const list = await withSession((s) => getNotifications(s, Number(opts.limit) || 15), { mode: "headless-only" });
       if (!list.length) return out(`${mark.ok()} No hay notificaciones.`);
       for (const n of list) {
-        out(`${n.read ? " " : "●"} ${formatDate(n.timecreated)}  ${n.subject}  [${n.component}${n.eventtype ? "/" + n.eventtype : ""}]`);
+        out(`${n.read ? " " : "●"} ${formatDate(n.timecreated)}  ${n.course ? n.course + ": " : ""}${n.subject}  [${n.component}${n.eventtype ? "/" + n.eventtype : ""}]`);
       }
     });
 
