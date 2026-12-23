@@ -26,11 +26,14 @@ interface TaskSnap {
   dueDate: number | null;
   submission: string;
   hidden: boolean;
+  /** Última vez (ms) que apareció en un barrido. */
+  seenAt?: number;
 }
 interface GradeSnap {
   courseName: string;
   item: string;
   grade: string | null;
+  seenAt?: number;
 }
 export interface Snapshot {
   takenAt: number;
@@ -96,7 +99,9 @@ export function diffSnapshots(prev: Snapshot, curr: Snapshot): Changes {
     if (before.submission !== t.submission) {
       submissionChanges.push({ task: t, from: before.submission, to: t.submission });
     }
-    if (before.dueDate !== t.dueDate) {
+    // Una fecha que llega vacía es casi siempre un barrido incompleto (la petición de ese curso
+    // falló), no que el profesor la haya quitado: sólo se avisa de un cambio entre dos fechas.
+    if (before.dueDate != null && t.dueDate != null && before.dueDate !== t.dueDate) {
       dueDateChanges.push({ task: t, from: before.dueDate, to: t.dueDate });
     }
   }
@@ -120,6 +125,38 @@ export function diffSnapshots(prev: Snapshot, curr: Snapshot): Changes {
     gradeChanges.length > 0;
 
   return { newTasks, submissionChanges, dueDateChanges, newGrades, gradeChanges, hasChanges };
+}
+
+/** Tras cuántos días sin aparecer se olvida una tarea o nota. */
+const FORGET_AFTER_MS = 14 * 24 * 3600 * 1000;
+
+/**
+ * Funde la foto nueva con la anterior para que un barrido incompleto (un curso que no respondió,
+ * una fecha o nota que llegó vacía) no se tome por un cambio: lo que falta se conserva tal cual
+ * estaba y, cuando vuelve a aparecer, no se avisa como nuevo. Sólo se olvida lo que lleva
+ * {@link FORGET_AFTER_MS} sin aparecer.
+ */
+export function mergeSnapshots(prev: Snapshot | null, curr: Snapshot): Snapshot {
+  const now = curr.takenAt;
+  const tasks: Snapshot["tasks"] = {};
+  const grades: Snapshot["grades"] = {};
+  for (const [key, t] of Object.entries(curr.tasks)) {
+    const before = prev?.tasks[key];
+    tasks[key] = { ...t, dueDate: t.dueDate ?? before?.dueDate ?? null, seenAt: now };
+  }
+  for (const [key, g] of Object.entries(curr.grades)) {
+    const before = prev?.grades[key];
+    grades[key] = { ...g, grade: g.grade ?? before?.grade ?? null, seenAt: now };
+  }
+  if (prev) {
+    for (const [key, t] of Object.entries(prev.tasks)) {
+      if (!tasks[key] && now - (t.seenAt ?? prev.takenAt) < FORGET_AFTER_MS) tasks[key] = t;
+    }
+    for (const [key, g] of Object.entries(prev.grades)) {
+      if (!grades[key] && now - (g.seenAt ?? prev.takenAt) < FORGET_AFTER_MS) grades[key] = g;
+    }
+  }
+  return { takenAt: now, tasks, grades };
 }
 
 export async function loadSnapshot(file: string = snapshotFile()): Promise<Snapshot | null> {
@@ -152,7 +189,7 @@ export async function checkChanges(
 ): Promise<WatchResult> {
   const { save = true, file = snapshotFile() } = opts;
   const prev = await loadSnapshot(file);
-  const snapshot = await takeSnapshot(session);
+  const snapshot = mergeSnapshots(prev, await takeSnapshot(session));
   const changes = prev ? diffSnapshots(prev, snapshot) : null;
   if (save) await saveSnapshot(snapshot, file);
   return { changes, previousAt: prev?.takenAt ?? null, snapshot };

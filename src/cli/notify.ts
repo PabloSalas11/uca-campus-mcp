@@ -14,10 +14,11 @@ import { fetchResourceBuffer } from "../domain/resources.js";
 import { looksLikePdf } from "../domain/documents.js";
 import { loadIdentity } from "../core/identity.js";
 import { observeIdentity } from "../domain/identity.js";
-import { getForumPostAttachments, getNotifications, isCoveredElsewhere, isForumPost, type CampusNotification } from "../domain/notifications.js";
+import { courseAcronym, getForumPostAttachments, getNotifications, isCoveredElsewhere, isForumPost, type CampusNotification } from "../domain/notifications.js";
 import type { MailMessage } from "../domain/mail.js";
 import type { Session } from "../core/session.js";
 import { formatDate, relativeDue } from "./format.js";
+import { parseCourseName } from "../core/coursename.js";
 import { mark } from "./ui.js";
 
 /**
@@ -118,6 +119,9 @@ async function sendFiles(): Promise<void> {
 const link = (url: string, text: string) => `<a href="${url.replace(/"/g, "&quot;")}">${text}</a>`;
 const linkLines = (urls: string[]) => urls.map((u) => `🔗 ${link(u, esc(u.length > 60 ? u.slice(0, 57) + "…" : u))}`).join("\n");
 
+/** Siglas de la asignatura (SSI, PCTR…) a partir de su nombre completo. */
+const short = (name: string) => (name ? courseAcronym(parseCourseName(name).subject || name) : name);
+
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 /** Mensaje con las novedades; vacío si no hay nada que contar. */
@@ -125,16 +129,16 @@ function formatChanges(changes: Changes): string[] {
   const lines: string[] = [];
   for (const t of changes.newTasks) {
     const due = t.dueDate ? ` · vence ${formatDate(t.dueDate)} (${relativeDue(t.dueDate)})` : "";
-    lines.push(`📌 <b>Tarea nueva</b>: ${esc(t.name)}\n<i>${esc(t.courseName)}</i>${due}`);
+    lines.push(`📌 <b>Tarea nueva</b>: ${esc(t.name)}\n<i>${esc(short(t.courseName))}</i>${due}`);
   }
   for (const g of changes.newGrades) {
-    lines.push(`📝 <b>Nota publicada</b>: ${esc(g.item)} → <b>${esc(g.grade ?? "")}</b>\n<i>${esc(g.courseName)}</i>`);
+    lines.push(`📝 <b>Nota publicada</b>: ${esc(g.item)} → <b>${esc(g.grade ?? "")}</b>\n<i>${esc(short(g.courseName))}</i>`);
   }
   for (const g of changes.gradeChanges) {
-    lines.push(`✏️ <b>Nota cambiada</b>: ${esc(g.grade.item)}: ${esc(g.from ?? "")} → <b>${esc(g.to ?? "")}</b>\n<i>${esc(g.grade.courseName)}</i>`);
+    lines.push(`✏️ <b>Nota cambiada</b>: ${esc(g.grade.item)}: ${esc(g.from ?? "")} → <b>${esc(g.to ?? "")}</b>\n<i>${esc(short(g.grade.courseName))}</i>`);
   }
   for (const d of changes.dueDateChanges) {
-    lines.push(`📅 <b>Fecha cambiada</b>: ${esc(d.task.name)}: ${formatDate(d.from)} → <b>${formatDate(d.to)}</b>\n<i>${esc(d.task.courseName)}</i>`);
+    lines.push(`📅 <b>Fecha cambiada</b>: ${esc(d.task.name)}: ${formatDate(d.from)} → <b>${formatDate(d.to)}</b>\n<i>${esc(short(d.task.courseName))}</i>`);
   }
   return lines;
 }
@@ -183,7 +187,7 @@ function dueReminders(snapshot: Snapshot, state: NotifyState): string[] {
     const id = `${key}:${threshold}`;
     if (state.reminders.includes(id)) continue;
     for (const h of reached) if (!state.reminders.includes(`${key}:${h}`)) state.reminders.push(`${key}:${h}`);
-    lines.push(`⏰ <b>Entrega pendiente</b>: ${esc(t.name)}\n<i>${esc(t.courseName)}</i> · vence ${formatDate(t.dueDate)} (${relativeDue(t.dueDate)}) · <b>SIN ENTREGAR</b>`);
+    lines.push(`⏰ <b>Entrega pendiente</b>: ${esc(t.name)}\n<i>${esc(short(t.courseName))}</i> · vence ${formatDate(t.dueDate)} (${relativeDue(t.dueDate)}) · <b>SIN ENTREGAR</b>`);
   }
   // Que la lista no crezca sin fin: sólo se guardan claves de tareas que siguen existiendo.
   state.reminders = state.reminders.filter((r) => r.split(":").slice(0, -1).join(":") in snapshot.tasks);
@@ -233,7 +237,7 @@ async function newMailLines(session: Session, state: NotifyState): Promise<strin
     try {
       const mail = await readMail(session, summary, { keepUnread: true });
       const triage = await triageMail(mail);
-      const head = `<b>${esc(mail.subject)}</b>\n<i>${esc(mail.courseName)} · ${esc(mail.from)}</i>`;
+      const head = `<b>${esc(mail.subject)}</b>\n<i>${esc(short(mail.courseName))} · ${esc(mail.from)}</i>`;
       const files = mail.attachments.length ? `\n📎 ${esc(mail.attachments.map((a) => a.name).join(", "))}` : "";
       const open = mail.url ? `\n${link(mail.url, "Abrir en el Campus")}` : "";
       const bodyLinks = linkLines((mail.body.match(/https?:\/\/[^\s<>"'\])]+/g) ?? []).map((u) => u.replace(/[.,;:]+$/, "")).slice(0, 3));
@@ -246,10 +250,10 @@ async function newMailLines(session: Session, state: NotifyState): Promise<strin
       if (triage.important) {
         important.push(`🔴 <b>Correo importante</b>: ${head}\n${esc(triage.summary)}${files}${bodyLinks ? "\n" + bodyLinks : ""}${open}`);
       } else {
-        other.push(`• ${mail.url ? link(mail.url, esc(mail.subject)) : esc(mail.subject)} <i>(${esc(mail.courseName)})</i>${files}`);
+        other.push(`• ${mail.url ? link(mail.url, esc(mail.subject)) : esc(mail.subject)} <i>(${esc(short(mail.courseName))})</i>${files}`);
       }
     } catch {
-      other.push(`• ${esc(summary.subject)} <i>(${esc(summary.courseName)})</i>`);
+      other.push(`• ${esc(summary.subject)} <i>(${esc(short(summary.courseName))})</i>`);
     }
     seen.add(summary.id);
   }
