@@ -14,7 +14,7 @@ import { fetchResourceBuffer } from "../domain/resources.js";
 import { looksLikePdf } from "../domain/documents.js";
 import { loadIdentity } from "../core/identity.js";
 import { observeIdentity } from "../domain/identity.js";
-import { getNotifications, isCoveredElsewhere, isForumPost } from "../domain/notifications.js";
+import { getForumPostAttachments, getNotifications, isCoveredElsewhere, isForumPost, type CampusNotification } from "../domain/notifications.js";
 import type { MailMessage } from "../domain/mail.js";
 import type { Session } from "../core/session.js";
 import { formatDate, relativeDue } from "./format.js";
@@ -71,6 +71,52 @@ async function send(text: string): Promise<void> {
     });
   }
 }
+
+/** Archivos que se mandan después del texto de los avisos. */
+interface PendingFile {
+  name: string;
+  buffer: Buffer;
+  contentType: string | null;
+  caption: string;
+}
+const pendingFiles: PendingFile[] = [];
+const MAX_FILES_PER_RUN = 10;
+const MAX_FILE_BYTES = 20 * 1024 * 1024;
+
+/** Descarga adjuntos del Campus y los deja en cola para mandarlos por Telegram. */
+async function queueAttachments(
+  session: Session,
+  files: { name: string; url: string }[],
+  caption: string,
+): Promise<void> {
+  for (const f of files) {
+    if (pendingFiles.length >= MAX_FILES_PER_RUN) return;
+    try {
+      const got = await fetchResourceBuffer(session, f.url, MAX_FILE_BYTES);
+      pendingFiles.push({ name: got.filename || f.name, buffer: got.buffer, contentType: got.contentType ?? null, caption });
+    } catch {
+      /* si no se puede bajar, queda el enlace en el texto */
+    }
+  }
+}
+
+async function sendFiles(): Promise<void> {
+  const { token, chatId } = telegramConfig();
+  if (!chatId) return;
+  for (const f of pendingFiles.splice(0)) {
+    const form = new FormData();
+    form.append("chat_id", chatId);
+    form.append("caption", f.caption.slice(0, 1000));
+    form.append("parse_mode", "HTML");
+    form.append("document", new Blob([new Uint8Array(f.buffer)], { type: f.contentType ?? "application/octet-stream" }), f.name);
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, { method: "POST", body: form });
+    const json = (await res.json()) as { ok: boolean; description?: string };
+    if (!json.ok) process.stderr.write(`Telegram (archivo ${f.name}): ${json.description ?? res.status}\n`);
+  }
+}
+
+const link = (url: string, text: string) => `<a href="${url.replace(/"/g, "&quot;")}">${text}</a>`;
+const linkLines = (urls: string[]) => urls.map((u) => `🔗 ${link(u, esc(u.length > 60 ? u.slice(0, 57) + "…" : u))}`).join("\n");
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -189,15 +235,18 @@ async function newMailLines(session: Session, state: NotifyState): Promise<strin
       const triage = await triageMail(mail);
       const head = `<b>${esc(mail.subject)}</b>\n<i>${esc(mail.courseName)} · ${esc(mail.from)}</i>`;
       const files = mail.attachments.length ? `\n📎 ${esc(mail.attachments.map((a) => a.name).join(", "))}` : "";
+      const open = mail.url ? `\n${link(mail.url, "Abrir en el Campus")}` : "";
+      const bodyLinks = linkLines((mail.body.match(/https?:\/\/[^\s<>"'\])]+/g) ?? []).map((u) => u.replace(/[.,;:]+$/, "")).slice(0, 3));
+      if (mail.attachments.length) await queueAttachments(session, mail.attachments, `📎 ${esc(mail.subject)}`);
       const grades = await myGradesFromAttachments(session, mail.attachments);
       if (grades.length) {
-        important.push(`📝 <b>Tus notas</b> en ${head}\n${grades.join("\n")}`);
+        important.push(`📝 <b>Tus notas</b> en ${head}\n${grades.join("\n")}${open}`);
         continue;
       }
       if (triage.important) {
-        important.push(`🔴 <b>Correo importante</b>: ${head}\n${esc(triage.summary)}${files}`);
+        important.push(`🔴 <b>Correo importante</b>: ${head}\n${esc(triage.summary)}${files}${bodyLinks ? "\n" + bodyLinks : ""}${open}`);
       } else {
-        other.push(`• ${esc(mail.subject)} <i>(${esc(mail.courseName)})</i>`);
+        other.push(`• ${mail.url ? link(mail.url, esc(mail.subject)) : esc(mail.subject)} <i>(${esc(mail.courseName)})</i>${files}`);
       }
     } catch {
       other.push(`• ${esc(summary.subject)} <i>(${esc(summary.courseName)})</i>`);
@@ -211,6 +260,30 @@ async function newMailLines(session: Session, state: NotifyState): Promise<strin
     important.push(`📨 <b>Otros correos</b> (sin nada urgente):\n${other.join("\n")}`);
   }
   return important;
+}
+
+/** Un aviso del Campus listo para Telegram (y sus adjuntos en cola). */
+async function formatNotice(session: Session, n: CampusNotification): Promise<{ important: boolean; line: string }> {
+  const place = n.course ?? n.where;
+  const where = place ? ` <i>(${esc(place)})</i>` : "";
+  const title = n.url ? link(n.url, esc(n.subject)) : esc(n.subject);
+  if (!isForumPost(n)) {
+    return { important: false, line: `• ${title}${where}` };
+  }
+  let files: { name: string; url: string }[] = [];
+  if (n.url) files = await getForumPostAttachments(session, n.url).catch(() => []);
+  if (files.length) await queueAttachments(session, files, `📎 ${esc(n.subject)}${where}`);
+  const extra = [
+    files.length ? `📎 ${esc(files.map((f) => f.name).join(", "))}` : "",
+    linkLines(n.links.filter((u) => !files.some((f) => u.startsWith(f.url)))),
+  ].filter(Boolean).join("\n");
+  const asMail: MailMessage = {
+    id: n.id, courseId: 0, courseName: n.course ?? n.where ?? "", folderId: null, from: "", subject: n.subject,
+    date: "", unread: !n.read, url: n.url ?? "", to: null, body: n.text, attachments: [],
+  };
+  const triage = await triageMail(asMail);
+  if (triage.important) return { important: true, line: `📢 <b>Aviso</b>: <b>${title}</b>${where}\n${esc(triage.summary)}${extra ? "\n" + extra : ""}` };
+  return { important: false, line: `• ${title}${where}${extra ? "\n  " + extra.replace(/\n/g, "\n  ") : ""}` };
 }
 
 /**
@@ -232,19 +305,8 @@ async function newNoticeLines(session: Session, state: NotifyState): Promise<str
   for (const n of fresh) {
     seen.add(n.id);
     if (isCoveredElsewhere(n)) continue;
-    const place = n.course ?? n.where;
-    const where = place ? ` <i>(${esc(place)})</i>` : "";
-    if (!isForumPost(n)) {
-      other.push(`• ${esc(n.subject)}${where}`);
-      continue;
-    }
-    const asMail: MailMessage = {
-      id: n.id, courseId: 0, courseName: n.course ?? n.where ?? "", folderId: null, from: "", subject: n.subject,
-      date: "", unread: !n.read, url: n.url ?? "", to: null, body: n.text, attachments: [],
-    };
-    const triage = await triageMail(asMail);
-    if (triage.important) important.push(`📢 <b>Aviso</b>: <b>${esc(n.subject)}</b>${where}\n${esc(triage.summary)}`);
-    else other.push(`• ${esc(n.subject)}${where}`);
+    const r = await formatNotice(session, n);
+    (r.important ? important : other).push(r.line);
   }
   const current = new Set(notices.map((n) => n.id));
   state.seenNotices = [...seen].filter((id) => current.has(id));
@@ -259,11 +321,24 @@ export function registerNotifyCommands(program: Command): void {
     .command("avisos")
     .description("Últimas notificaciones del Campus (avisos de foros, plazos, cuestionarios…).")
     .option("-n, --limit <n>", "Cuántas mostrar", "15")
-    .action(async (opts: { limit: string }) => {
+    .option("--enviar <num>", "Manda a Telegram el aviso número <num> de la lista (1 = el más reciente), con sus adjuntos, para probar.")
+    .action(async (opts: { limit: string; enviar?: string }) => {
+      if (opts.enviar) {
+        const idx = Number(opts.enviar) - 1;
+        const line = await withSession(async (s) => {
+          const all = await getNotifications(s, Math.max(idx + 1, 15));
+          const n = all[idx];
+          if (!n) throw new Error(`No hay aviso número ${opts.enviar}.`);
+          return (await formatNotice(s, n)).line;
+        }, { mode: "headless-only" });
+        await send(line);
+        await sendFiles();
+        return out(`${mark.ok()} Aviso enviado a Telegram.`);
+      }
       const list = await withSession((s) => getNotifications(s, Number(opts.limit) || 15), { mode: "headless-only" });
       if (!list.length) return out(`${mark.ok()} No hay notificaciones.`);
       for (const n of list) {
-        out(`${n.read ? " " : "●"} ${formatDate(n.timecreated)}  ${n.course ? n.course + ": " : ""}${n.subject}  [${n.component}${n.eventtype ? "/" + n.eventtype : ""}]`);
+        out(`${String(list.indexOf(n) + 1).padStart(2)}. ${n.read ? " " : "●"} ${formatDate(n.timecreated)}  ${n.course ? n.course + ": " : ""}${n.subject}  [${n.component}${n.eventtype ? "/" + n.eventtype : ""}]`);
       }
     });
 
@@ -316,6 +391,7 @@ export function registerNotifyCommands(program: Command): void {
         }
         if (!lines.length) return out(`${mark.ok()} Sin novedades.`);
         await send(lines.join("\n\n"));
+        await sendFiles();
         out(`${mark.ok()} ${lines.length} aviso(s) enviado(s).`);
       } catch (err) {
         if (err instanceof SessionExpiredError) {

@@ -132,7 +132,10 @@ y se resume. Si en el equipo está **Claude Code** con tu sesión iniciada, lo h
 suscripción, sin herramientas); si no, una regla por palabras clave. Los correos se dejan como no
 leídos. También manda las **notificaciones del Campus** (lo mismo que te llega al correo "vía CV UCA"):
 los avisos de foros importantes, resumidos, y el resto en una lista corta. Para verlas a mano:
-`ucacv avisos`. Se desactivan con `UCA_NOTIFY_NOTICES=off`.
+`ucacv avisos` (y `ucacv avisos --enviar 1` para mandar el último a Telegram como prueba). Cada
+aviso lleva el enlace al Campus, los enlaces del mensaje y sus archivos adjuntos. Las asignaturas
+salen por sus siglas (SSI, PCTR…); para cambiar alguna, `UCA_COURSE_ALIASES="Nombre=SIGLAS"`.
+Se desactivan con `UCA_NOTIFY_NOTICES=off`.
 
 Si un correo trae un **PDF de calificaciones**, busca tu fila (por tu nombre del Campus o por tu
 identificador) y te manda sólo tus puntuaciones; las filas del resto de la clase no salen del
